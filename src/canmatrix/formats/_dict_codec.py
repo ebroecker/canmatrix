@@ -280,7 +280,7 @@ def from_dict(data, **_options):
                 if signal.get("min") is not None:
                     new_signal.min = new_signal.float_factory(signal["min"])
 
-                if signal.get("max", False):
+                if signal.get("max") is not None:
                     new_signal.max = new_signal.float_factory(signal["max"])
 
                 if signal.get("unit", False):

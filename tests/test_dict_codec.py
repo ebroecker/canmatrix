@@ -93,6 +93,19 @@ def test_fd_flag_round_trip(rich_matrix, export_type):
 
 
 @pytest.mark.parametrize("export_type", ["json", "yaml"])
+def test_zero_max_round_trip(export_type):
+    matrix = CanMatrix()
+    frame = Frame(name="test_frame", arbitration_id=ArbitrationId(0x123), size=8)
+    frame.add_signal(Signal(name="negative_only", start_bit=0, size=16, is_signed=True,
+                            factor=0.1, min=-500, max=0))
+    matrix.add_frame(frame)
+    new_signal = round_trip(matrix, export_type).frames[0].signal_by_name("negative_only")
+    # a max of 0 is falsy and must not be replaced by the computed raw range maximum
+    assert new_signal.min == -500
+    assert new_signal.max == 0
+
+
+@pytest.mark.parametrize("export_type", ["json", "yaml"])
 def test_multiplexing_round_trip(rich_matrix, export_type):
     new_matrix = round_trip(rich_matrix, export_type)
     new_frame = new_matrix.frames[0]
