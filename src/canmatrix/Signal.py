@@ -331,7 +331,8 @@ class Signal(object):
 
     def calc_min(self):  # type: () -> canmatrix.types.PhysicalValue
         """Compute minimal physical Signal value based on offset and factor and `calculate_raw_range`."""
-        rawMin = self.calculate_raw_range()[0]
+        # a negative factor maps the largest raw value to the smallest physical value
+        rawMin = self.calculate_raw_range()[1 if self.factor < 0 else 0]
 
         return self.offset + (self.float_factory(rawMin) * self.factor)
 
@@ -350,7 +351,7 @@ class Signal(object):
 
     def calc_max(self):  # type: () -> canmatrix.types.PhysicalValue
         """Compute maximal physical Signal value based on offset, factor and `calculate_raw_range`."""
-        rawMax = self.calculate_raw_range()[1]
+        rawMax = self.calculate_raw_range()[0 if self.factor < 0 else 1]
 
         return self.offset + (self.float_factory(rawMax) * self.factor)
 

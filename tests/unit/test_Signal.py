@@ -264,6 +264,12 @@ def test_signal_set_default_min_max():
     assert signal.max == 127 + 100
 
 
+def test_signal_default_min_max_negative_factor():
+    signal = Signal(size=8, is_signed=True, factor=-0.5, offset=10)
+    assert signal.min == 127 * -0.5 + 10
+    assert signal.max == -128 * -0.5 + 10
+
+
 def test_signal_decode_named_value(some_signal):
     some_signal.add_values(255, "Init")
     some_signal.add_values(254, "Error")
