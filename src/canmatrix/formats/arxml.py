@@ -357,6 +357,14 @@ class AutosarBasePlatformTypes():
         return _definition[1] if _definition is not None else None
 
 
+def _format_scaling(number):
+    # Keep the one-decimal spelling only when it represents the value exactly.
+    compact = "%.1f" % number
+    if decimal.Decimal(compact) == number:
+        return compact
+    return str(number)
+
+
 def create_sub_element(parent, element_name, text=None, dest=None):
     # type: (_Element, str, typing.Optional[str], typing.Optional[str]) -> _Element
     sn = lxml.etree.SubElement(parent, element_name)
@@ -875,8 +883,8 @@ def dump(dbs, f, **options):
                     create_sub_element(compu_scale, 'UPPER-LIMIT', "%.1f" % signal.max)
                     compu_rationsl_coeff = create_sub_element(compu_scale, 'COMPU-RATIONAL-COEFFS')
                     compu_numerator = create_sub_element(compu_rationsl_coeff, 'COMPU-NUMERATOR')
-                    create_sub_element(compu_numerator, 'V', "%.1f" % signal.offset)
-                    create_sub_element(compu_numerator, 'V', "%.1f" % signal.factor)
+                    create_sub_element(compu_numerator, 'V', _format_scaling(signal.offset))
+                    create_sub_element(compu_numerator, 'V', _format_scaling(signal.factor))
                     compu_denomiator = create_sub_element(compu_rationsl_coeff, 'COMPU-DENOMINATOR')
                     create_sub_element(compu_denomiator, 'V', "1")
                 for i, value in enumerate(sorted(signal.values)):
