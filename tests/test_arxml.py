@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+import os
+import pytest
+import canmatrix.formats
 import canmatrix.formats.arxml
 import decimal
 
@@ -161,3 +164,15 @@ def test_arxml_export_keeps_scaling_precision(ar_version):
 ])
 def test_format_scaling(number, text):
     assert canmatrix.formats.arxml._format_scaling(number) == text
+
+
+@pytest.mark.parametrize("name", ["ARXMLCompuMethodRanges.arxml", "ARXMLSignalGroupTest.arxml"])
+def test_empty_display_name_unit(name, tmp_path):
+    # empty <DISPLAY-NAME/> must give unit "" and not None, exporters call len()/strip() on it
+    path = os.path.join(os.path.dirname(__file__), "files", "arxml", name)
+    matrix = list(canmatrix.formats.loadp(path).values())[0]
+    signals = [s for f in matrix.frames for s in f.signals]
+    assert signals
+    assert all(s.unit == "" for s in signals)
+    for ext in ("sym", "kcd"):
+        canmatrix.formats.dumpp({"": matrix}, str(tmp_path / ("out." + ext)))
