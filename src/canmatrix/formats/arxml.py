@@ -1479,7 +1479,7 @@ def get_signals(signal_array, frame, ea, multiplex_id, float_factory, bit_offset
         unit_element = ea.follow_ref(isignal, "UNIT-REF")
         display_name = ea.get_child(unit_element, "DISPLAY-NAME")
         if display_name is not None:
-            signal_unit = display_name.text
+            signal_unit = display_name.text or ""
         else:
             signal_unit = ""
 
@@ -1494,11 +1494,11 @@ def get_signals(signal_array, frame, ea, multiplex_id, float_factory, bit_offset
             except:
                 logger.debug('No Unit Display name found!! - using long name')
             if display_name is not None:
-                signal_unit = display_name.text
+                signal_unit = display_name.text or ""
             else:
                 l4 = ea.get_child(longname, "L-4")
                 if l4 is not None:
-                    signal_unit = l4.text
+                    signal_unit = l4.text or ""
 
         init_list = ea.selector(system_signal, ">INIT-VALUE-REF/VALUE")
 
