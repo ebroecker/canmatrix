@@ -435,6 +435,10 @@ def load(file, **options):
                 if launch_type not in launch_types:
                     launch_types.append(launch_type)
 
+            try:
+                cycle_time = int(cycle_time)
+            except (TypeError, ValueError):
+                cycle_time = 0
             new_frame.cycle_time = cycle_time
 
         # new signal detected
