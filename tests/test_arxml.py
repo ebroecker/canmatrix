@@ -2,6 +2,8 @@
 import canmatrix.formats.arxml
 import decimal
 
+import pytest
+
 try:
     from pathlib import Path
 except ImportError:
@@ -134,3 +136,28 @@ def test_arxml_3_roundtrip():
     assert "FRAME_muxTestFrame" in frames
     assert frames["FRAME_testFrame1"].arbitration_id.id == 1
     assert frames["FRAME_testFrame2"].arbitration_id.id == 2
+
+
+@pytest.mark.parametrize("ar_version", ["4.1.0", "3.2.3"])
+def test_arxml_export_keeps_scaling_precision(ar_version):
+    import io
+
+    db = canmatrix.CanMatrix()
+    frame = canmatrix.Frame("EngineData", arbitration_id=canmatrix.ArbitrationId(0x100), size=8)
+    frame.add_signal(canmatrix.Signal("CoolantTemp", start_bit=0, size=16, factor="0.01", offset="-40.25"))
+    db.add_frame(frame)
+    out = io.BytesIO()
+    canmatrix.formats.dump({"": db}, out, "arxml", arVersion=ar_version)
+
+    signal = canmatrix.formats.loads_flat(out.getvalue(), "arxml").frames[0].signal_by_name("CoolantTemp")
+    assert (str(signal.factor), str(signal.offset)) == ("0.01", "-40.25")
+
+
+@pytest.mark.parametrize("number, text", [
+    (decimal.Decimal("0.01"), "0.01"),
+    (0.01, "0.01"),
+    (decimal.Decimal("1.0000000000000000001"), "1.0000000000000000001"),
+    (decimal.Decimal("-40"), "-40.0"),
+])
+def test_format_scaling(number, text):
+    assert canmatrix.formats.arxml._format_scaling(number) == text
