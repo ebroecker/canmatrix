@@ -240,3 +240,28 @@ def test_export_extended():
     canmatrix.formats.dump(matrix, out_file, "json")
 #    data = json.loads(out_file.getvalue().decode("utf-8"))
     matrix = canmatrix.formats.loads_flat(out_file.getvalue().decode("utf-8"), "json", jsonExportAll=True)
+
+
+def test_import_null_frame_comment_and_export_dbc():
+    json_input = """{
+        "messages": [
+            {
+                "comment": null,
+                "id": 10,
+                "length": 1,
+                "name": "test_frame",
+                "signals": [
+                    {
+                        "bit_length": 8,
+                        "comment": null,
+                        "name": "someSigName",
+                        "start_bit": 0
+                    }
+                ]
+            }
+        ]
+    }"""
+    matrix = canmatrix.formats.loads_flat(json_input, "json")
+    out_file = io.BytesIO()
+    canmatrix.formats.dump(matrix, out_file, "dbc")
+    assert b"CM_ BO_" not in out_file.getvalue()
