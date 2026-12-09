@@ -66,6 +66,18 @@ def decode_define(line):  # type: (str) -> typing.Tuple[str, str, str]
     return define[1:-1], my_def, default
 
 
+def _arbitration_id(frame_id, frame_format):  # type: (str, typing.Optional[str]) -> ArbitrationId
+    # dbf writes the plain id and marks extended frames with frame format 'X'
+    compound_id = int(frame_id)
+    if frame_format is not None and frame_format.strip() == 'X':
+        compound_id |= ArbitrationId.compound_extended_mask
+    return ArbitrationId.from_compound_integer(compound_id)
+
+
+def _frame_format(frame):  # type: (Frame) -> str
+    return 'X' if frame.arbitration_id.extended else 'S'
+
+
 def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatrix
     dbf_import_encoding = options.get("dbfImportEncoding", 'iso-8859-1')
     float_factory = FloatFactory.get_float_factory()
@@ -83,7 +95,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
             else:
                 (bo_id, tem_s, signal_name, comment) = line.split(' ', 3)
                 comment = comment.replace('"', '').replace(';', '')
-                db.frame_by_id(ArbitrationId.from_compound_integer(int(bo_id))).signal_by_name(
+                db.frame_by_id(_arbitration_id(bo_id, tem_s)).signal_by_name(
                     signal_name).add_comment(comment)
 
         if mode == 'BUDescription':
@@ -102,7 +114,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
             else:
                 (bo_id, tem_s, comment) = line.split(' ', 2)
                 comment = comment.replace('"', '').replace(';', '')
-                frame = db.frame_by_id(ArbitrationId.from_compound_integer(int(bo_id)))
+                frame = db.frame_by_id(_arbitration_id(bo_id, tem_s))
                 if frame:
                     frame.add_comment(comment)
 
@@ -111,8 +123,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 mode = ''
             else:
                 (bo_id, tem_s, attrib, value) = line.split(',', 3)
-                db.frame_by_id(ArbitrationId.from_compound_integer(
-                    int(bo_id))).add_attribute(
+                db.frame_by_id(_arbitration_id(bo_id, tem_s)).add_attribute(
                     attrib.replace('"', ''),
                     value.replace('"', ''))
 
@@ -136,7 +147,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 mode = ''
             else:
                 (bo_id, tem_s, signal_name, attrib, value) = line.split(',', 4)
-                db.frame_by_id(ArbitrationId.from_compound_integer(int(bo_id)))\
+                db.frame_by_id(_arbitration_id(bo_id, tem_s))\
                     .signal_by_name(signal_name)\
                     .add_attribute(attrib.replace('"', ''), value[1:-1])
 
@@ -226,7 +237,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 if is_j1939:
                     new_frame.arbitration_id.pgn = int(arb_id)
                 else:
-                    new_frame.arbitration_id = ArbitrationId.from_compound_integer(int(arb_id))
+                    new_frame.arbitration_id = _arbitration_id(arb_id, extended)
                 #   Frame(int(Id), name, size, transmitter))
                 if extended == 'X':
                     logger.debug("Extended")
@@ -433,7 +444,7 @@ def dump(mydb, f, **options):
     for frame in db.frames:
         if frame.comment is not None:
             comment = frame.comment.replace("\n", " ")
-            out_str += str(frame.arbitration_id.id) + ' S "' + comment + '";\n'
+            out_str += "%d %s " % (frame.arbitration_id.id, _frame_format(frame)) + '"' + comment + '";\n'
 
     out_str += "[END_DESC_MSG]\n"
 
@@ -455,7 +466,7 @@ def dump(mydb, f, **options):
         for signal in frame.signals:
             if signal.comment is not None:
                 comment = signal.comment.replace("\n", " ")
-                out_str += "%d S " % frame.arbitration_id.id + signal.name + ' "' + comment + '";\n'
+                out_str += "%d %s " % (frame.arbitration_id.id, _frame_format(frame)) + signal.name + ' "' + comment + '";\n'
 
     out_str += "[END_DESC_SIG]\n"
     out_str += "[END_DESC]\n\n"
@@ -514,7 +525,7 @@ def dump(mydb, f, **options):
             continue
 
         for attrib, val in sorted(list(frame.attributes.items())):
-            out_str += str(frame.arbitration_id.id) + ',S,"' + attrib + '","' + val + '"\n'
+            out_str += "%d,%s," % (frame.arbitration_id.id, _frame_format(frame)) + '"' + attrib + '","' + val + '"\n'
     out_str += "[END_PARAM_MSG_VAL]\n"
 
     # signal-attributes:
@@ -525,7 +536,7 @@ def dump(mydb, f, **options):
 
         for signal in frame.signals:
             for attrib, val in sorted(list(signal.attributes.items())):
-                out_str += str(frame.arbitration_id.id) + ',S,' + signal.name + \
+                out_str += "%d,%s," % (frame.arbitration_id.id, _frame_format(frame)) + signal.name + \
                     ',"' + attrib + '","' + val + '"\n'
     out_str += "[END_PARAM_SIG_VAL]\n"
     out_str += "[END_PARAM_VAL]\n"
