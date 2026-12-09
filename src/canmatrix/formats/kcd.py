@@ -105,9 +105,11 @@ def create_signal(signal, node_list, type_enums):
         value.set('slope', _format_scaling(signal.factor))
     if signal.offset != 0:
         value.set('intercept', _format_scaling(signal.offset))
-    if float(signal.min) != 0:
+    # The reader computes a missing bound from the raw range, so only leave
+    # out the KCD defaults (min 0, max 1) when that gives the same value.
+    if float(signal.min) != 0 or float(signal.calc_min()) != 0:
         value.set('min', str("{:.16g}".format(signal.min)))
-    if float(signal.max) != 1 and float(signal.max) != 0:
+    if float(signal.max) != 0 and (float(signal.max) != 1 or float(signal.calc_max()) != 1):
         value.set('max', str("{:.16g}".format(signal.max)))
     if len(signal.unit) > 0:
         value.set('unit', signal.unit)
@@ -221,9 +223,9 @@ def dump(dbs, f, **_options):
                         offset=str(signal.get_startbit()),
                         length=str(int(signal.size)))
                     value = lxml.etree.Element('Value')
-                    if float(signal.min) != 0:
+                    if float(signal.min) != 0 or float(signal.calc_min()) != 0:
                         value.set('min', "%g" % signal.min)  # type: ignore
-                    if float(signal.max) != 1:
+                    if float(signal.max) != 1 or float(signal.calc_max()) != 1:
                         value.set('max', "%g" % signal.max)
                     label_set = lxml.etree.Element('LabelSet')
                     for valueVal, valName in sorted(signal.values.items(), key=lambda x: int(x[0])):
