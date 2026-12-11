@@ -34,6 +34,21 @@ def test_kcd_signal_scaling_roundtrip():
     )
 
 
+def test_kcd_min_max_roundtrip():
+    # The KCD writer leaves out min 0 and max 1, and the reader computes
+    # a missing bound from the raw range, which can differ from them.
+    frame = canmatrix.Frame("Sample", arbitration_id=canmatrix.ArbitrationId(1), size=2)
+    frame.add_signal(canmatrix.Signal("TwoBits", start_bit=0, size=2, min=0, max=1))
+    frame.add_signal(canmatrix.Signal("Scaled", start_bit=8, size=8, factor=5, offset=1, min=0, max=500))
+    matrix = CanMatrix()
+    matrix.add_frame(frame)
+    output = io.BytesIO()
+    canmatrix.formats.dump({"Bench": matrix}, output, "kcd")
+
+    matrix = canmatrix.formats.loads_flat(output.getvalue(), "kcd")
+    assert [(signal.min, signal.max) for signal in matrix.frames[0].signals] == [(0, 1), (0, 500)]
+
+
 def test_dump_matrix():
     matrix = CanMatrix()
 
