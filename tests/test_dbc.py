@@ -793,3 +793,57 @@ def test_multiplexer_indicator_in_signal_line(indicator, is_multiplexer, multipl
     assert signal.start_bit == 8
     assert signal.size == 8
     assert signal.receivers == ["CCL_TEST"]
+
+
+@pytest.mark.parametrize("line", [
+    b'BO_ 200 ' + b':' * 20000,
+    b'BA_DEF_ ' + b'" ' * 20000,
+    b'BA_DEF_ SG_ ' + b'" ' * 20000,
+    b'BA_DEF_DEF_ ' + b'" ' * 20000,
+    b'BA_ "a" BO_ 100 1' + b' " BO_ 100 1' * 5000,
+    b'BA_DEF_ "a" INT' + b' ' * 100000 + b'x',
+    b'BA_DEF_DEF_ "a" 1' + b' ' * 100000 + b'x',
+    b'BA_ "Baudrate" 1' + b' ' * 100000 + b'x',
+    b'VAL_ ' + b'1' * 40000,
+    b'VAL_ 100 s 0 "a"' + b' ' * 100000 + b'x',
+    b'VAL_TABLE_ t 0 "a"' + b' ' * 100000 + b'x',
+    b'BO_TX_BU_ 100 : E' + b' ' * 100000 + b'x',
+    b'SIG_GROUP_ 100 g 1 : s' + b' ' * 100000 + b'x',
+    b'SG_MUL_VAL_ 100 s m 1-1' + b' ' * 100000 + b'x',
+    b'BO_TX_BU_ 100 : ' + b' ' * 100000 + b'x',
+    b'VAL_ 100 s ' + b' ' * 100000 + b'x',
+    b'VAL_TABLE_ t ' + b' ' * 100000 + b'x',
+    b'BA_DEF_ "a" ' + b' ' * 100000 + b'x',
+    b'BA_DEF_ BO_ "a" ' + b' ' * 100000 + b'x',
+    b'BA_ "a" BO_ 100 ' + b' ' * 100000 + b'x',
+    b'BA_ "a" SG_ 100 s ' + b' ' * 100000 + b'x',
+    b'BA_ "a" BU_ E ' + b' ' * 100000 + b'x',
+    b'SG_MUL_VAL_ 100 s m ' + b' ' * 100000 + b'x',
+    b'SIG_VALTYPE_ 100 s' + b':' * 40000,
+    b'EV_ a: 0 [0|1] "" 0 1 x ' + b' ' * 100000 + b'x',
+    b'EV_ a: 0 [0|1] ""' + b'" 1 1 x ' * 10000,
+])
+def test_long_lines_without_semicolon_are_parsed_fast(line):
+    # lines without the closing ';' must not cause polynomial regex
+    # backtracking while loading (see also #951)
+    payload = b'VERSION ""\nBS_:\nBU_: E\nBO_ 100 M: 8 E\n SG_ s : 0|8@1+ (1,0) [0|1] "" E\n' + line + b'\n'
+
+    start = time.perf_counter()
+    matrix = canmatrix.formats.dbc.load(io.BytesIO(payload), dbcImportEncoding="utf8")
+    elapsed = time.perf_counter() - start
+
+    assert elapsed < 1.0
+    assert matrix.frames[0].name == "M"
+
+
+def test_define_default_and_baudrate_ignore_spaces_before_semicolon():
+    dbc = io.BytesIO(textwrap.dedent(u'''\
+    BA_DEF_ BO_ "GenMsgCycleTime" INT 0 65535 ;
+    BA_DEF_DEF_ "GenMsgCycleTime" 100   ;
+    BA_ "Baudrate" 500000   ;
+    ''').encode('utf-8'))
+
+    matrix = canmatrix.formats.dbc.load(dbc, dbcImportEncoding="utf8")
+
+    assert matrix.frame_defines["GenMsgCycleTime"].defaultValue == "100"
+    assert matrix.attributes["Baudrate"] == "500000"

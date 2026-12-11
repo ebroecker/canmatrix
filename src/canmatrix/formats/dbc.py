@@ -561,7 +561,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 follow_up = _FollowUps.NEW_SYMBOLS
                 continue
             if decoded.startswith("BO_ "):
-                regexp = re.compile(r"^BO_ ([^\ ]+) ([^\ ]+) *: *([^\ ]+) ([^\ ]+)")
+                regexp = re.compile(r"^BO_ ([^\ ]+) ([^\ ]+) *: *([^\ :]+) ([^\ ]+)")
                 temp = regexp.match(decoded)
     #            db.frames.addFrame(Frame(temp.group(1), temp.group(2), temp.group(3), temp.group(4)))
                 frame = Frame(temp.group(2), arbitration_id=int(temp.group(1)),
@@ -662,7 +662,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                         frame.is_complex_multiplexed = True
 
             elif decoded.startswith("BO_TX_BU_ "):
-                regexp = re.compile(r"^BO_TX_BU_ ([0-9]+) *: *(.+) *;")
+                regexp = re.compile(r"^BO_TX_BU_ ([0-9]+) *: *([^ ].*);")
                 temp = regexp.match(decoded)
                 frame = get_frame_by_id(ArbitrationId.from_compound_integer(int(temp.group(1))))
                 for ecu_name in temp.group(2).split(','):
@@ -777,7 +777,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                             db.ecus.append(Ecu(ele))
 
             elif decoded.startswith("VAL_ "):
-                regexp = re.compile(r"^VAL_ +(\d+)? *(\S+) +(.*) *;")
+                regexp = re.compile(r"^VAL_ +(?:(\d+) +)?(\S+) +((?:[^ ].*)?);")
                 temp = regexp.match(decoded)
                 if temp:
                     frame_id = temp.group(1)
@@ -806,7 +806,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                             logger.error("Error with Line: " + str(temp_list))
 
             elif decoded.startswith("VAL_TABLE_ "):
-                regexp = re.compile(r"^VAL_TABLE_ +(\S+) +(.*) *;")
+                regexp = re.compile(r"^VAL_TABLE_ +(\S+) +((?:[^ ].*)?);")
                 temp = regexp.match(decoded)
                 if temp:
                     table_name = temp.group(1)
@@ -826,7 +826,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 substring = decoded[7:].strip()
                 define_type = substring[:3]
                 substring = substring[3:].strip()
-                pattern = r"^\"(.+?)\" +(.+); *"
+                pattern = r"^\"([^\"]+)\" +([^ ].*);"
                 regexp = re.compile(pattern)
                 regexp_raw = re.compile(pattern.encode(dbc_import_encoding))
                 temp = regexp.match(substring)
@@ -843,7 +843,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                         db.add_env_defines(temp.group(1), temp_raw.group(2).decode(dbc_import_encoding))
 
             elif decoded.startswith("BA_DEF_ "):
-                pattern = r"^BA_DEF_ +\"(.+?)\" +(.+) *;"
+                pattern = r"^BA_DEF_ +\"([^\"]+)\" +([^ ].*);"
                 regexp = re.compile(pattern)
                 regexp_raw = re.compile(pattern.encode(dbc_import_encoding))
                 temp = regexp.match(decoded)
@@ -857,23 +857,23 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 tempba = regexp.match(decoded)
 
                 if tempba.group(1).strip().startswith("BO_ "):
-                    regexp = re.compile(r"^BA_ +\"(.+?)\" +BO_ +(\d+) +(.+) *; *")
+                    regexp = re.compile(r"^BA_ +\"([^\"]+)\" +BO_ +(\d+) +([^ ].*);")
                     temp = regexp.match(decoded)
                     get_frame_by_id(ArbitrationId.from_compound_integer(int(temp.group(2)))).add_attribute(
                         temp.group(1), temp.group(3))
                 elif tempba.group(1).strip().startswith("SG_ "):
-                    regexp = re.compile(r"^BA_ +\"(.+?)\" +SG_ +(\d+) +(\S+) +(.+) *; *")
+                    regexp = re.compile(r"^BA_ +\"([^\"]+)\" +SG_ +(\d+) +(\S+) +([^ ].*);")
                     temp = regexp.match(decoded)
                     if temp is not None:
                         get_frame_by_id(ArbitrationId.from_compound_integer(int(temp.group(2)))).signal_by_name(
                             temp.group(3)).add_attribute(temp.group(1), temp.group(4))
                 elif tempba.group(1).strip().startswith("EV_ "):
-                    regexp = re.compile(r"^BA_ +\"(.+?)\" +EV_ +(\S+) +(.*) *; *")
+                    regexp = re.compile(r"^BA_ +\"([^\"]+)\" +EV_ +(\S+) +((?:[^ ].*)?);")
                     temp = regexp.match(decoded)
                     if temp is not None:
                         db.add_env_attribute(temp.group(2), temp.group(1), temp.group(3))
                 elif tempba.group(1).strip().startswith("BU_ "):
-                    regexp = re.compile(r"^BA_ +\"(.*?)\" +BU_ +(\S+) +(.+) *; *")
+                    regexp = re.compile(r"^BA_ +\"([^\"]*)\" +BU_ +(\S+) +([^ ].*);")
                     temp = regexp.match(decoded)
                     ecu = db.ecu_by_name(temp.group(2))
                     if ecu is None:
@@ -888,7 +888,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                     if temp:
                         db.add_attribute("BusType", f'"{temp.group(1)}"')
                 elif '"Baudrate"' in decoded:
-                    regexp = re.compile(r"^BA_ +\"Baudrate\" +(.+?) *; *")
+                    regexp = re.compile(r"^BA_ +\"Baudrate\" +([^ ;](?:[^;]*[^ ;])?) *;")
                     temp = regexp.match(decoded)
                     if temp:
                         db.add_attribute("Baudrate", f'{temp.group(1)}')
@@ -900,7 +900,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                         db.add_attribute(temp.group(1), temp.group(2))
 
             elif decoded.startswith("SIG_GROUP_ "):
-                regexp = re.compile(r"^SIG_GROUP_ +(\S+) +(\S+) +(\S+) +\:(.*) *; *")
+                regexp = re.compile(r"^SIG_GROUP_ +(\S+) +(\S+) +(\S+) +\:(.*);")
                 temp = regexp.match(decoded)
                 frame = get_frame_by_id(ArbitrationId.from_compound_integer(int(temp.group(1))))
                 if frame is not None:
@@ -908,7 +908,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                     frame.add_signal_group(temp.group(2), temp.group(3), signal_array)  # todo wrong annotation in canmatrix? Id is a string?
 
             elif decoded.startswith("SIG_VALTYPE_ "):
-                regexp = re.compile(r"^SIG_VALTYPE_ +(\S+) +(\S+)\s*\:(.*) *; *")
+                regexp = re.compile(r"^SIG_VALTYPE_ +(\S+) +([^\s:]+)\s*\:(.*);")
                 temp = regexp.match(decoded)
                 frame = get_frame_by_id(ArbitrationId.from_compound_integer(int(temp.group(1))))
                 if frame:
@@ -917,7 +917,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
     #                SIG_VALTYPE_ 0 float : 1;
 
             elif decoded.startswith("BA_DEF_DEF_ "):
-                pattern = r"^BA_DEF_DEF_ +\"(.+?)\" +(.+?) *;"
+                pattern = r"^BA_DEF_DEF_ +\"([^\"]+)\" +([^ ;](?:[^;]*[^ ;])?) *;"
                 regexp = re.compile(pattern)
                 regexp_raw = re.compile(pattern.encode(dbc_import_encoding))
                 temp = regexp.match(decoded)
@@ -926,7 +926,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                     db.add_define_default(temp.group(1),
                                           temp_raw.group(2).decode(dbc_import_encoding))
             elif decoded.startswith("SG_MUL_VAL_ "):
-                pattern = r"^SG_MUL_VAL_ +([0-9]+) +([\S\-]+) +([\S\-]+) +(.*) *; *"
+                pattern = r"^SG_MUL_VAL_ +([0-9]+) +([\S\-]+) +([\S\-]+) +((?:[^ ].*)?);"
                 regexp = re.compile(pattern)
                 temp = regexp.match(decoded)
                 if temp:
@@ -945,7 +945,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                             mux_val_max_number = int(mux_val_max)
                             signal.mux_val_grp.append([mux_val_min_number, mux_val_max_number])
             elif decoded.startswith("EV_ "):
-                pattern = r"^EV_ +([\S\-\_]+?) *\: +([0-9]+) +\[([0-9.+\-eE]+)\|([0-9.+\-eE]+)\] +\"(.*?)\" +([0-9.+\-eE]+) +([0-9.+\-eE]+) +([\S\-]+?) +(.*); *"
+                pattern = r"^EV_ +([\S\-\_]+?) *\: +([0-9]+) +\[([0-9.+\-eE]+)\|([0-9.+\-eE]+)\] +\"([^\"]*)\" +([0-9.+\-eE]+) +([0-9.+\-eE]+) +([\S\-]+?) +((?:[^ ].*)?);"
                 regexp = re.compile(pattern)
                 temp = regexp.match(decoded)
 
