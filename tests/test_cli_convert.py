@@ -285,6 +285,15 @@ def test_copy_ecus_tx(tmpdir, run):
         assert "testFrame2" not in content
         assert "testFrame3" in content
 
+def test_copy_ecus_direction_applies_to_one_ecu_only(tmpdir, run):
+    inputFile = create_dbc()
+    result = run("--ecus", "testBU:tx,recBU2", inputFile, "tmp2.dbc")
+    with open("tmp2.dbc", "r") as fd:
+        content = fd.read()
+        assert "testFrame3" in content
+        # recBU2 has no suffix, so its rx frame is copied as well
+        assert "testFrame2" in content
+
 def test_copy_frames(tmpdir, run):
     inputFile = create_dbc()
     result = run("--frames", "testFrame3", inputFile, "tmp2.dbc")
