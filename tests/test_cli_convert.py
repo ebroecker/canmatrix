@@ -342,6 +342,19 @@ def test_merge(tmpdir, run):
         assert b"BO_ 293" in content
 
 
+def test_merge_frame_into_named_matrix(tmpdir, run):
+    # the arxml matrix is keyed by its cluster name, the merged dbc by ""
+    inputFile = str(here / "arxml" / "ARXML_min_max.arxml")
+    mergeFile = str(here / "dbc" / "test.dbc")
+    if mergeFile[1] == ":":
+        mergeFile = mergeFile[2:]
+    result = run("--merge", mergeFile + ":frame=testFrame1", inputFile, "tmp5.dbc")
+    assert result.ret == 0
+    with open("tmp5_New_CanCluster.dbc", "rb") as fd:
+        content = fd.read()
+        assert b"testFrame1" in content
+
+
 @pytest.mark.parametrize(
     "module, command",
     [
