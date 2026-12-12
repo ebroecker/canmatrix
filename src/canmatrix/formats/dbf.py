@@ -38,6 +38,7 @@ from canmatrix.Signal import Signal
 from canmatrix._canmatrix import CanMatrix
 from canmatrix.Ecu import Ecu
 from canmatrix.ArbitrationId import ArbitrationId
+from canmatrix.Define import Define
 from canmatrix.FloatFactory import FloatFactory
 
 logger = logging.getLogger(__name__)
@@ -50,8 +51,9 @@ logger = logging.getLogger(__name__)
 def decode_define(line):  # type: (str) -> typing.Tuple[str, str, str]
     (define, value_type, value) = line.split(',', 2)
     value_type = value_type.strip()
-    if value_type == "INT" or value_type == "HEX":
-        (Min, Max, default) = value.split(',', 2)
+    if value_type in ("INT", "HEX", "FLOAT"):
+        # BUSMASTER writes the default before min and max
+        (default, Min, Max) = value.split(',', 2)
         my_def = value_type + ' ' + Min.strip() + ' ' + Max.strip()
         default = default.strip()
     elif value_type == "ENUM":
@@ -64,6 +66,16 @@ def decode_define(line):  # type: (str) -> typing.Tuple[str, str, str]
         logger.debug(line)
 
     return define[1:-1], my_def, default
+
+
+def encode_define(name, define):  # type: (str, Define) -> str
+    default_val = define.defaultValue
+    if default_val is None:
+        default_val = "0"
+    if define.type in ("INT", "HEX", "FLOAT"):
+        (min_val, max_val) = define.definition.split()[1:3]
+        return '"%s",%s,%s,%s,%s\n' % (name, define.type, default_val, min_val, max_val)
+    return '"' + name + '",' + define.definition.replace(' ', ',') + ',' + default_val + '\n'
 
 
 def _arbitration_id(frame_id, frame_format):  # type: (str, typing.Optional[str]) -> ArbitrationId
@@ -476,38 +488,25 @@ def dump(mydb, f, **options):
     # db-parameter
     out_str += "[START_PARAM_NET]\n"
     for (data_type, define) in sorted(list(db.global_defines.items())):
-        default_val = define.defaultValue
-        if default_val is None:
-            default_val = "0"
-        out_str += '"' + data_type + '",' + define.definition.replace(' ', ',') + ',' + default_val + '\n'
+        out_str += encode_define(data_type, define)
     out_str += "[END_PARAM_NET]\n"
 
     # bu-parameter
     out_str += "[START_PARAM_NODE]\n"
     for (data_type, define) in sorted(list(db.ecu_defines.items())):
-        default_val = define.defaultValue
-        if default_val is None:
-            default_val = "0"
-        out_str += '"' + data_type + '",' + define.definition.replace(' ', ',') + ',' + default_val + '\n'
+        out_str += encode_define(data_type, define)
     out_str += "[END_PARAM_NODE]\n"
 
     # frame-parameter
     out_str += "[START_PARAM_MSG]\n"
     for (data_type, define) in sorted(list(db.frame_defines.items())):
-        default_val = define.defaultValue
-        if default_val is None:
-            default_val = "0"
-        out_str += '"' + data_type + '",'  + define.definition.replace(' ', ',') + '\n'  # + ',' + default_val + '\n'
-
+        out_str += encode_define(data_type, define)
     out_str += "[END_PARAM_MSG]\n"
 
     # signal-parameter
     out_str += "[START_PARAM_SIG]\n"
     for (data_type, define) in list(db.signal_defines.items()):
-        default_val = define.defaultValue
-        if default_val is None:
-            default_val = "0"
-        out_str += '"' + data_type + '",' + define.definition.replace(' ', ',') + ',' + default_val + '\n'
+        out_str += encode_define(data_type, define)
     out_str += "[END_PARAM_SIG]\n"
 
     out_str += "[START_PARAM_VAL]\n"

@@ -69,3 +69,58 @@ def test_extended_frame_round_trip():
     assert frame2.signals[0].comment == "signal comment"
     assert frame2.signals[0].attributes["sigAttr"] == "2"
 
+
+
+def test_import_define_defaults():
+    dbf = io.BytesIO(textwrap.dedent(u'''\
+        [PROTOCOL] CAN
+        [START_MSG] testFrame,291,8,1,1,S,testBU
+        [START_SIGNALS] sig,8,1,0,U,255,0,1,0,1,,,
+        [END_MSG]
+
+        [START_PARAM]
+        [START_PARAM_NET]
+        "Baudrate",INT,500000,0,1000000
+        [END_PARAM_NET]
+        [START_PARAM_NODE]
+        "NodeAddress",HEX,16,0,255
+        [END_PARAM_NODE]
+        [START_PARAM_MSG]
+        "GenMsgCycleTime",INT,100,0,65535
+        [END_PARAM_MSG]
+        [START_PARAM_SIG]
+        "GenSigStartValue",FLOAT,1.5,-10,100
+        [END_PARAM_SIG]
+        [END_PARAM]
+        ''').encode("iso-8859-1"))
+    db = canmatrix.formats.load_flat(dbf, "dbf")
+
+    assert db.global_defines["Baudrate"].definition == "INT 0 1000000"
+    assert db.global_defines["Baudrate"].defaultValue == "500000"
+    assert db.ecu_defines["NodeAddress"].definition == "HEX 0 255"
+    assert db.ecu_defines["NodeAddress"].defaultValue == "16"
+    assert db.frame_defines["GenMsgCycleTime"].definition == "INT 0 65535"
+    assert db.frame_defines["GenMsgCycleTime"].defaultValue == "100"
+    assert db.signal_defines["GenSigStartValue"].definition == "FLOAT -10 100"
+    assert db.signal_defines["GenSigStartValue"].defaultValue == "1.5"
+
+
+def test_define_defaults_round_trip():
+    db = CanMatrix()
+    frame = Frame("testFrame", arbitration_id=ArbitrationId(id=0x123), size=8, cycle_time=100)
+    frame.add_signal(Signal("sig", start_bit=0, size=8, is_little_endian=True))
+    db.add_frame(frame)
+    db.add_global_defines("Baudrate", "INT 0 1000000")
+    db.add_define_default("Baudrate", "500000")
+    db.add_frame_defines("GenMsgSendType", "INT 0 7")
+    db.add_define_default("GenMsgSendType", "3")
+
+    outdbf = io.BytesIO()
+    canmatrix.formats.dump(db, outdbf, "dbf")
+    db2 = canmatrix.formats.load_flat(io.BytesIO(outdbf.getvalue()), "dbf")
+
+    assert db2.global_defines["Baudrate"].definition == "INT 0 1000000"
+    assert db2.global_defines["Baudrate"].defaultValue == "500000"
+    assert db2.frame_defines["GenMsgSendType"].definition == "INT 0 7"
+    assert db2.frame_defines["GenMsgSendType"].defaultValue == "3"
+    assert db2.frame_defines["GenMsgCycleTime"].definition == "INT 0 65535"
