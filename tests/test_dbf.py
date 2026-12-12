@@ -69,3 +69,21 @@ def test_extended_frame_round_trip():
     assert frame2.signals[0].comment == "signal comment"
     assert frame2.signals[0].attributes["sigAttr"] == "2"
 
+
+def test_signal_min_max_round_trip_without_rounding():
+    db = CanMatrix()
+    frame = Frame("frame", arbitration_id=ArbitrationId(id=0x123), size=8)
+    frame.add_signal(Signal("big", start_bit=0, size=32, is_little_endian=True, is_signed=False,
+                            min=0, max=4294967295))
+    frame.add_signal(Signal("neg", start_bit=32, size=32, is_little_endian=True, is_signed=True,
+                            min=-2147483648, max=2147483647))
+    db.add_frame(frame)
+
+    outdbf = io.BytesIO()
+    canmatrix.formats.dump(db, outdbf, "dbf")
+    db2 = canmatrix.formats.load_flat(io.BytesIO(outdbf.getvalue()), "dbf")
+
+    big = db2.frames[0].signal_by_name("big")
+    neg = db2.frames[0].signal_by_name("neg")
+    assert (big.min, big.max) == (0, 4294967295)
+    assert (neg.min, neg.max) == (-2147483648, 2147483647)

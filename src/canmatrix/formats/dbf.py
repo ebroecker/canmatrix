@@ -78,6 +78,14 @@ def _frame_format(frame):  # type: (Frame) -> str
     return 'X' if frame.arbitration_id.extended else 'S'
 
 
+def _format_number(number):  # type: (float) -> str
+    # keep the compact spelling unless it rounds the value, e.g. 4294967295
+    compact = '{:g}'.format(number)
+    if float(compact) == number:
+        return compact
+    return repr(number)
+
+
 def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatrix
     dbf_import_encoding = options.get("dbfImportEncoding", 'iso-8859-1')
     float_factory = FloatFactory.get_float_factory()
@@ -406,8 +414,8 @@ def dump(mydb, f, **options):
                                             which_byte,
                                             int(signal.get_startbit(bit_numbering=1,
                                                                     start_little=True)) % 8,
-                                            sign) + '{:g},{:g}'.format(float(signal.max) / float(signal.factor),
-                                                                   float(signal.min) / float(signal.factor))
+                                            sign) + '{},{}'.format(_format_number(float(signal.max) / float(signal.factor)),
+                                                                   _format_number(float(signal.min) / float(signal.factor)))
 
             out_str += ",%d,%s,%s" % (signal.is_little_endian, signal.offset, signal.factor)
             multiplex = ""
