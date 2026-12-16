@@ -230,7 +230,7 @@ def dump(db, filename, **options):
         for frame in db.frames:
             if frame.is_complex_multiplexed:
                 logger.error("Export complex multiplexers is not supported - frame %s might be uncomplete", frame.name)
-            frame_hash[int(frame.arbitration_id.id)] = frame
+            frame_hash[(int(frame.arbitration_id.id), frame.arbitration_id.extended)] = frame
     else:
         frame_hash = {a.name:a for a in db.frames}
 
