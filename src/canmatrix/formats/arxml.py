@@ -870,23 +870,22 @@ def dump(dbs, f, **options):
 
                 compu_method = create_sub_element(elements, 'COMPU-METHOD')
                 create_sub_element(compu_method, 'SHORT-NAME', signal.name)
-                if len(signal.values) == 0:
-                    create_sub_element(compu_method, 'CATEGORY', 'SCALE_LINEAR')
+                create_sub_element(
+                    compu_method, 'CATEGORY', 'SCALE_LINEAR_AND_TEXTTABLE' if signal.values else 'SCALE_LINEAR')
                 create_sub_element(compu_method, 'UNIT-REF', text="/DataType/Unit/{}".format(signal.name), dest='UNIT')
                 compu_int_to_phys = create_sub_element(
                     compu_method, 'COMPU-INTERNAL-TO-PHYS')
                 compu_scales = create_sub_element(compu_int_to_phys, 'COMPU-SCALES')
-                if len(signal.values) == 0:
-                    compu_scale = create_sub_element(compu_scales, 'COMPU-SCALE')
-                    create_sub_element(compu_scale, 'SHORT-LABEL', 'Linear_scale')
-                    create_sub_element(compu_scale, 'LOWER-LIMIT', "%.1f" % signal.min)
-                    create_sub_element(compu_scale, 'UPPER-LIMIT', "%.1f" % signal.max)
-                    compu_rationsl_coeff = create_sub_element(compu_scale, 'COMPU-RATIONAL-COEFFS')
-                    compu_numerator = create_sub_element(compu_rationsl_coeff, 'COMPU-NUMERATOR')
-                    create_sub_element(compu_numerator, 'V', _format_scaling(signal.offset))
-                    create_sub_element(compu_numerator, 'V', _format_scaling(signal.factor))
-                    compu_denomiator = create_sub_element(compu_rationsl_coeff, 'COMPU-DENOMINATOR')
-                    create_sub_element(compu_denomiator, 'V', "1")
+                compu_scale = create_sub_element(compu_scales, 'COMPU-SCALE')
+                create_sub_element(compu_scale, 'SHORT-LABEL', 'Linear_scale')
+                create_sub_element(compu_scale, 'LOWER-LIMIT', str(signal.phys2raw(signal.min)))
+                create_sub_element(compu_scale, 'UPPER-LIMIT', str(signal.phys2raw(signal.max)))
+                compu_rationsl_coeff = create_sub_element(compu_scale, 'COMPU-RATIONAL-COEFFS')
+                compu_numerator = create_sub_element(compu_rationsl_coeff, 'COMPU-NUMERATOR')
+                create_sub_element(compu_numerator, 'V', _format_scaling(signal.offset))
+                create_sub_element(compu_numerator, 'V', _format_scaling(signal.factor))
+                compu_denomiator = create_sub_element(compu_rationsl_coeff, 'COMPU-DENOMINATOR')
+                create_sub_element(compu_denomiator, 'V', "1")
                 for i, value in enumerate(sorted(signal.values)):
                     compu_scale = create_sub_element(compu_scales, 'COMPU-SCALE')
                     desc = create_sub_element(compu_scale, 'DESC')
