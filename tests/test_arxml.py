@@ -55,6 +55,28 @@ def test_min_max_from_data_constr():
     assert signal.max == 250
 
 
+def test_arxml_export_keeps_signedness():
+    import io
+
+    db = canmatrix.CanMatrix()
+    frame = canmatrix.Frame("EngineData", arbitration_id=canmatrix.ArbitrationId(0x100), size=8)
+    frame.add_signal(canmatrix.Signal("Signed", start_bit=0, size=12, is_signed=True))
+    frame.add_signal(canmatrix.Signal("Unsigned", start_bit=16, size=8, is_signed=False))
+    db.add_frame(frame)
+    out = io.BytesIO()
+    canmatrix.formats.dump({"": db}, out, "arxml", arVersion="4.1.0")
+    xml = out.getvalue()
+    assert xml.count(b"<BASE-TYPE-ENCODING>2C</BASE-TYPE-ENCODING>") == 1
+    assert xml.count(b"<BASE-TYPE-ENCODING>NONE</BASE-TYPE-ENCODING>") == 1
+
+    loaded = canmatrix.formats.loads_flat(xml, "arxml").frames[0]
+    assert loaded.signal_by_name("Signed").is_signed
+    assert not loaded.signal_by_name("Unsigned").is_signed
+    decoded = loaded.decode(bytes([0xFF, 0x0F, 0xFF, 0, 0, 0, 0, 0]))
+    assert decoded["Signed"].raw_value == -1
+    assert decoded["Unsigned"].raw_value == 255
+
+
 def test_signal_group_system_name():
     """group name = I-SIGNAL-GROUP short name, sys_name = SHORT-NAME of the
     referenced SYSTEM-SIGNAL-GROUP; both must survive a re-export (#777)."""

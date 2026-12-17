@@ -850,6 +850,8 @@ def dump(dbs, f, **options):
                         create_sub_element(sw_base_type, 'BASE-TYPE-SIZE', str(size))
                         if signal.is_float:
                             create_sub_element(sw_base_type, 'BASE-TYPE-ENCODING', 'IEEE754')
+                        else:
+                            create_sub_element(sw_base_type, 'BASE-TYPE-ENCODING', '2C' if signal.is_signed else 'NONE')
 
     if ar_version[0] == "3":
         subpackages = create_sub_element(ar_package, 'SUB-PACKAGES')
