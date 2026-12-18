@@ -91,8 +91,8 @@ class CanMatrix(object):
     ecus = attr.ib(factory=list)  # type: typing.MutableSequence[Ecu]
     frames = attr.ib(factory=list)  # type: typing.MutableSequence[Frame]
 
-    frames_dict_name = attr.ib(factory=dict)  # type: typing.MutableSequence[Frame]
-    frames_dict_id = attr.ib(factory=dict)  # type: typing.MutableSequence[Frame]
+    frames_dict_name = attr.ib(factory=dict)  # type: typing.MutableMapping[str, Frame]
+    frames_dict_id = attr.ib(factory=dict)  # type: typing.MutableMapping[typing.Tuple[int, typing.Optional[bool]], Frame]
     _frames_dict_id_extend = attr.ib(factory=dict)  # type: typing.MutableMapping[typing.Tuple[int, bool], Frame]
     signal_defines = attr.ib(factory=dict)  # type: typing.MutableMapping[str, Define]
     frame_defines = attr.ib(factory=dict)  # type: typing.MutableMapping[str, Define]
@@ -324,15 +324,51 @@ class CanMatrix(object):
                 return test
         return None
 
-    def get_frame_by_id(self, id: int
-                        ) -> typing.Union[Frame.Frame, None]:
+    @staticmethod
+    def _frame_id_cache_key(frame):  # type: (Frame.Frame) -> typing.Tuple[int, typing.Optional[bool]]
+        """Return cache key for frames_dict_id, distinguishing header_id and standard/extended CAN IDs."""
+        if frame.header_id is not None:
+            return (frame.header_id, None)
+        return (frame.arbitration_id.id, frame.arbitration_id.extended)
+
+    def _remove_frame_from_caches(self, frame):  # type: (Frame.Frame) -> None
+        self._frames_dict_id_extend = {}
+        if self.frames_dict_name.get(frame.name) is frame:
+            del self.frames_dict_name[frame.name]
+        id_key = self._frame_id_cache_key(frame)
+        if self.frames_dict_id.get(id_key) is frame:
+            del self.frames_dict_id[id_key]
+
+    def get_frame_by_id(
+        self,
+        id: int,
+        extended: typing.Optional[bool] = None,
+    ) -> typing.Union[Frame.Frame, None]:
         """Get Frame by id.
 
-        :param str name: Frame id to search for
+        :param int id: Frame id to search for
+        :param bool or None extended: Optional extended-id filter; when None, prefers header_id then standard then extended
         :rtype: Frame or None
         """
-
-        return self.frames_dict_id[id]
+        candidate_keys = (
+            [(id, extended)]
+            if extended is not None
+            else [(id, None), (id, False), (id, True)]
+        )
+        for key in candidate_keys:
+            frame = self.frames_dict_id.get(key)
+            if frame is not None:
+                return frame
+        matches = {}
+        for test in self.frames:
+            key = self._frame_id_cache_key(test)
+            if key in candidate_keys and key not in matches:
+                matches[key] = test
+        for key in candidate_keys:
+            if key in matches:
+                self.frames_dict_id[key] = matches[key]
+                return matches[key]
+        return None
 
     def frame_by_pgn(self, pgn):  # type: (int) -> typing.Union[Frame, None]
         """Get Frame by pgn (j1939).
@@ -365,8 +401,13 @@ class CanMatrix(object):
         :param str name: Frame name to search for
         :rtype: Frame or None
         """
-
-        return self.frames_dict_name[name]
+        frame = self.frames_dict_name.get(name)
+        if frame is not None:
+            return frame
+        frame = self.frame_by_name(name)
+        if frame is not None:
+            self.frames_dict_name[name] = frame
+        return frame
 
     def glob_frames(self, globStr):  # type: (str) -> typing.List[Frame]
         """Find Frames by given glob pattern.
@@ -414,10 +455,7 @@ class CanMatrix(object):
         self.frames.append(frame)
         self._frames_dict_id_extend = {}
         self.frames_dict_name[frame.name] = frame
-        if frame.header_id:
-            self.frames_dict_id[frame.header_id] = frame
-        elif frame.arbitration_id.id:
-            self.frames_dict_id[frame.arbitration_id.id] = frame
+        self.frames_dict_id[self._frame_id_cache_key(frame)] = frame
 
         return self.frames[len(self.frames) - 1]
 
@@ -427,7 +465,7 @@ class CanMatrix(object):
         :param Frame frame: frame to remove from CAN Matrix
         """
         self.frames.remove(frame)
-        self._frames_dict_id_extend = {}
+        self._remove_frame_from_caches(frame)
 
     def add_signal(self, signal):  # type: (Signal) -> Signal
         """
@@ -560,16 +598,21 @@ class CanMatrix(object):
         """
         old_name = frame_or_name.name if isinstance(frame_or_name, Frame.Frame) else frame_or_name
         for frame in self.frames:
-            if old_name[-1] == '*':
+            prev_name = frame.name
+            if old_name.endswith('*'):
                 old_prefix_len = len(old_name)-1
                 if frame.name[:old_prefix_len] == old_name[:-1]:
                     frame.name = new_name + frame.name[old_prefix_len:]
-            if old_name[0] == '*':
+            if old_name.startswith('*'):
                 old_suffix_len = len(old_name)-1
                 if frame.name[-old_suffix_len:] == old_name[1:]:
                     frame.name = frame.name[:-old_suffix_len] + new_name
             elif frame.name == old_name:
                 frame.name = new_name
+            if frame.name != prev_name:
+                if self.frames_dict_name.get(prev_name) is frame:
+                    del self.frames_dict_name[prev_name]
+                self.frames_dict_name[frame.name] = frame
 
     def del_frame(self, frame_or_name):  # type: (typing.Union[Frame, str]) -> None
         """Delete Frame from Matrix.
@@ -578,7 +621,7 @@ class CanMatrix(object):
         frame = frame_or_name if isinstance(frame_or_name, Frame.Frame) else self.frame_by_name(frame_or_name)
         if frame:
             self.frames.remove(frame)
-            self._frames_dict_id_extend = {}
+            self._remove_frame_from_caches(frame)
 
     def rename_signal(self, signal_or_name, new_name):  # type: (typing.Union[Signal, str], str) -> None
         """Rename Signal.
