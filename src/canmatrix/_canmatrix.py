@@ -332,7 +332,11 @@ class CanMatrix(object):
         :rtype: Frame or None
         """
 
-        return self.frames_dict_id[id]
+        for frame in reversed(self.frames):
+            frame_id = frame.header_id if frame.header_id else frame.arbitration_id.id
+            if frame_id == id:
+                return frame
+        return None
 
     def frame_by_pgn(self, pgn):  # type: (int) -> typing.Union[Frame, None]
         """Get Frame by pgn (j1939).
@@ -366,7 +370,10 @@ class CanMatrix(object):
         :rtype: Frame or None
         """
 
-        return self.frames_dict_name[name]
+        for frame in reversed(self.frames):
+            if frame.name == name:
+                return frame
+        return None
 
     def glob_frames(self, globStr):  # type: (str) -> typing.List[Frame]
         """Find Frames by given glob pattern.
