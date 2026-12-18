@@ -178,6 +178,28 @@ def test_arxml_export_keeps_scaling_precision(ar_version):
     assert (str(signal.factor), str(signal.offset)) == ("0.01", "-40.25")
 
 
+@pytest.mark.parametrize("ar_version", ["4.1.0", "3.2.3"])
+def test_arxml_export_keeps_scaling_of_signal_with_values(ar_version):
+    import io
+
+    db = canmatrix.CanMatrix()
+    frame = canmatrix.Frame("EngineData", arbitration_id=canmatrix.ArbitrationId(0x100), size=8)
+    frame.add_signal(canmatrix.Signal(
+        "State", start_bit=0, size=8, is_signed=False, factor="0.5", offset="-40", min="-40", max="87.5",
+        values={0: "off", 1: "on"}))
+    db.add_frame(frame)
+    out = io.BytesIO()
+    canmatrix.formats.dump({"": db}, out, "arxml", arVersion=ar_version)
+    assert b"<CATEGORY>SCALE_LINEAR_AND_TEXTTABLE</CATEGORY>" in out.getvalue()
+    # the limits of the linear scale are internal values
+    assert b"<UPPER-LIMIT>255</UPPER-LIMIT>" in out.getvalue()
+
+    signal = canmatrix.formats.loads_flat(out.getvalue(), "arxml").frames[0].signal_by_name("State")
+    assert signal.factor == decimal.Decimal("0.5")
+    assert signal.offset == decimal.Decimal("-40")
+    assert signal.values == {0: "off", 1: "on"}
+
+
 @pytest.mark.parametrize("number, text", [
     (decimal.Decimal("0.01"), "0.01"),
     (0.01, "0.01"),
