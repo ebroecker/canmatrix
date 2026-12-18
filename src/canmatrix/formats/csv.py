@@ -156,7 +156,7 @@ def dump(db, file_object, delimiter=',', **options):
         if frame.is_complex_multiplexed:
             logger.error("export complex multiplexers is not supported - ignoring frame " + frame.name)
             continue
-        frame_hash[int(frame.arbitration_id.id)] = frame
+        frame_hash[(int(frame.arbitration_id.id), frame.arbitration_id.extended)] = frame
 
     # set row to first Frame (row = 0 is header)
     row = 1
