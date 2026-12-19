@@ -15,6 +15,20 @@ def test_wireshark_frame_exists():
     assert 'some_frame = Proto("some_frame", "some_frame")' in outlua.getvalue().decode("utf8")
 
 
+def test_wireshark_uses_decoded_can_id():
+    db = CanMatrix()
+    db.add_frame(Frame("standard_frame", arbitration_id=0x321))
+    extended_id = canmatrix.ArbitrationId(0x18FF50E5, extended=True)
+    db.add_frame(Frame("extended_frame", arbitration_id=extended_id))
+    outlua = io.BytesIO()
+    canmatrix.formats.dump(db, outlua, "wireshark")
+
+    lua = outlua.getvalue().decode("utf8")
+    assert "add_frame_info(can_id.value," in lua
+    for frame in db.frames:
+        assert f"if can_id == {frame.arbitration_id.id} then" in lua
+
+
 def test_wireshark_muliplexed_frame():
     # here = os.path.dirname(os.path.realpath(__file__))
     # db = canmatrix.formats.loadp_flat(os.path.join(here, "test_frame_decoding.dbc"))
