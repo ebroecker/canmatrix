@@ -289,3 +289,78 @@ def test_frame_compress():
     assert frame.signal_by_name("Sig2").start_bit == 12
     assert frame.signal_by_name("Sig3").start_bit == 21
     assert frame.signal_by_name("Sig4").start_bit == 26
+
+
+def test_canmatrix_get_frame_by_id_zero_and_missing(empty_matrix):
+    zero = empty_matrix.add_frame(Frame("Zero", arbitration_id=ArbitrationId(0)))
+    assert empty_matrix.get_frame_by_id(0) is zero
+    assert empty_matrix.get_frame_by_id(0x123) is None
+
+    hdr_matrix = CanMatrix()
+    hdr_zero = Frame("HeaderZero", arbitration_id=ArbitrationId(0x200))
+    hdr_zero.header_id = 0
+    hdr_matrix.add_frame(hdr_zero)
+    assert hdr_matrix.get_frame_by_id(0) is hdr_zero
+
+
+def test_canmatrix_get_frame_by_id_standard_and_extended(empty_matrix):
+    std = empty_matrix.add_frame(Frame("Std", arbitration_id=ArbitrationId(0x100, extended=False)))
+    ext = empty_matrix.add_frame(Frame("Ext", arbitration_id=ArbitrationId(0x100, extended=True)))
+
+    assert empty_matrix.get_frame_by_id(0x100) is std
+    assert empty_matrix.get_frame_by_id(0x100, extended=False) is std
+    assert empty_matrix.get_frame_by_id(0x100, extended=True) is ext
+
+    empty_matrix.remove_frame(std)
+    assert empty_matrix.get_frame_by_id(0x100, extended=False) is None
+    assert empty_matrix.get_frame_by_id(0x100) is ext
+
+    empty_matrix.del_frame(ext)
+    assert empty_matrix.get_frame_by_id(0x100) is None
+    assert empty_matrix.get_frame_by_id(0x100, extended=True) is None
+
+
+def test_canmatrix_get_frame_by_id_ext_added_first(empty_matrix):
+    ext = empty_matrix.add_frame(Frame("Ext", arbitration_id=ArbitrationId(0x100, extended=True)))
+    assert empty_matrix.get_frame_by_id(0x100) is ext
+
+    std = empty_matrix.add_frame(Frame("Std", arbitration_id=ArbitrationId(0x100, extended=False)))
+    assert empty_matrix.get_frame_by_id(0x100) is std
+
+    empty_matrix.remove_frame(ext)
+    assert empty_matrix.get_frame_by_id(0x100) is std
+    assert empty_matrix.get_frame_by_id(0x100, extended=True) is None
+
+
+def test_canmatrix_get_frame_by_name_sync_and_missing(empty_matrix):
+    assert empty_matrix.get_frame_by_name("Missing") is None
+
+    f1 = empty_matrix.add_frame(Frame("F1", arbitration_id=ArbitrationId(1)))
+    f2 = empty_matrix.add_frame(Frame("Pre_Old", arbitration_id=ArbitrationId(2)))
+    assert empty_matrix.get_frame_by_name("F1") is f1
+
+    empty_matrix.remove_frame(f1)
+    assert empty_matrix.get_frame_by_name("F1") is None
+
+    empty_matrix.rename_frame(f2, "Renamed")
+    assert empty_matrix.get_frame_by_name("Renamed") is f2
+    assert empty_matrix.get_frame_by_name("Pre_Old") is None
+
+    empty_matrix.rename_frame("Ren*", "Pro")
+    assert empty_matrix.get_frame_by_name("Proamed") is f2
+    assert empty_matrix.get_frame_by_name("Renamed") is None
+
+    empty_matrix.rename_frame("*amed", "duced")
+    assert empty_matrix.get_frame_by_name("Produced") is f2
+    assert empty_matrix.get_frame_by_name("Proamed") is None
+
+    empty_matrix.del_frame("Produced")
+    assert empty_matrix.get_frame_by_name("Produced") is None
+    assert empty_matrix.get_frame_by_id(2) is None
+
+
+def test_canmatrix_get_frame_fallback_when_frames_passed_directly():
+    f = Frame("Direct", arbitration_id=ArbitrationId(0x42))
+    matrix = CanMatrix(frames=[f])
+    assert matrix.get_frame_by_id(0x42) is f
+    assert matrix.get_frame_by_name("Direct") is f
