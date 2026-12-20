@@ -90,12 +90,14 @@ def _frame_format(frame):  # type: (Frame) -> str
     return 'X' if frame.arbitration_id.extended else 'S'
 
 
-def _format_number(number):  # type: (float) -> str
-    # keep the compact spelling unless it rounds the value, e.g. 4294967295
-    compact = '{:g}'.format(number)
-    if float(compact) == number:
-        return compact
-    return repr(number)
+def _format_number(number, rel_tol=0):  # type: (float, float) -> str
+    # shortest spelling that reads back as number (within rel_tol), e.g. 4294967295 and not 4.29497e+09;
+    # '{:.17g}' always round-trips a float
+    for fmt in ('{:g}', '{:.15g}'):
+        text = fmt.format(number)
+        if math.isclose(float(text), number, rel_tol=rel_tol, abs_tol=0):
+            return text
+    return '{:.17g}'.format(number)
 
 
 def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatrix
@@ -420,14 +422,16 @@ def dump(mydb, f, **options):
 
             if signal.factor == 0:
                 signal.factor = 1
+            # max / factor is rarely exact (0.7 / 0.1 == 6.999999999999999): a few ulp (~2e-16 each) of slack
+            rel_tol = 0 if signal.factor == 1 else 1e-15
 
             out_str += "[START_SIGNALS] " + signal.name \
                        + ",%d,%d,%d,%c," % (signal.size,
                                             which_byte,
                                             int(signal.get_startbit(bit_numbering=1,
                                                                     start_little=True)) % 8,
-                                            sign) + '{},{}'.format(_format_number(float(signal.max) / float(signal.factor)),
-                                                                   _format_number(float(signal.min) / float(signal.factor)))
+                                            sign) + '{},{}'.format(_format_number(float(signal.max) / float(signal.factor), rel_tol),
+                                                                   _format_number(float(signal.min) / float(signal.factor), rel_tol))
 
             out_str += ",%d,%s,%s" % (signal.is_little_endian, signal.offset, signal.factor)
             multiplex = ""
