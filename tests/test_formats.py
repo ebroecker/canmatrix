@@ -49,6 +49,45 @@ def test_kcd_min_max_roundtrip():
     assert [(signal.min, signal.max) for signal in matrix.frames[0].signals] == [(0, 1), (0, 500)]
 
 
+def test_kcd_multiplexor_roundtrip():
+    # A Multiplex element has the same attributes and children as a Signal.
+    cluster = canmatrix.formats.loads(b'''
+        <NetworkDefinition xmlns="http://kayak.2codeornot2code.org/1.0">
+          <Document name="Example"/>
+          <Node id="1" name="Gateway"/>
+          <Bus name="Bench">
+            <Message id="0x001" name="Sample" length="2">
+              <Multiplex name="Mode" offset="0" length="4" endianess="big">
+                <Notes>Selects the content</Notes>
+                <Consumer><NodeRef id="1"/></Consumer>
+                <Value type="signed" slope="0.5" intercept="1" unit="V" min="-3" max="4.5"/>
+                <LabelSet><Label name="Off" value="0"/></LabelSet>
+                <MuxGroup count="0"><Signal name="First" offset="8" length="8"/></MuxGroup>
+                <MuxGroup count="1"><Signal name="Second" offset="8" length="8"/></MuxGroup>
+              </Multiplex>
+            </Message>
+          </Bus>
+        </NetworkDefinition>
+    ''', "kcd")
+    output = io.BytesIO()
+    canmatrix.formats.dump(cluster, output, "kcd")
+    reloaded = canmatrix.formats.loads(output.getvalue(), "kcd")
+
+    for matrix in (cluster["Bench"], reloaded["Bench"]):
+        frame = matrix.frames[0]
+        signal = frame.signal_by_name("Mode")
+        assert signal.multiplex == "Multiplexor"
+        assert not signal.is_little_endian
+        assert signal.is_signed
+        assert (signal.factor, signal.offset, signal.unit) == (Decimal("0.5"), 1, "V")
+        assert (signal.min, signal.max) == (-3, Decimal("4.5"))
+        assert signal.comment == "Selects the content"
+        assert signal.receivers == ["Gateway"]
+        assert signal.values == {0: "Off"}
+        # the multiplexor is in the upper half of the first byte
+        assert set(frame.decode(b"\x10\x05")) == {"Mode", "Second"}
+
+
 def test_dump_matrix():
     matrix = CanMatrix()
 

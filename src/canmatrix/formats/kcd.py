@@ -57,10 +57,10 @@ def _format_scaling(number):
     return str(number)
 
 
-def create_signal(signal, node_list, type_enums):
-    # type: (canmatrix.Signal, typing.Mapping[str, int], typing.Mapping[str, typing.Sequence[str]]) -> _Element
+def create_signal(signal, node_list, type_enums, tag='Signal'):
+    # type: (canmatrix.Signal, typing.Mapping[str, int], typing.Mapping[str, typing.Sequence[str]], str) -> _Element
     xml_signal = lxml.etree.Element(
-        'Signal',
+        tag,
         name=signal.name,
         offset=str(signal.get_startbit()))
     if signal.size > 1:
@@ -212,32 +212,15 @@ def dump(dbs, f, **_options):
                 message.append(producer)
 
             # check Multiplexor if present:
-            value = None
-            label_set = None
             multiplexor_elem = None
             for signal in frame.signals:
                 if signal.multiplex is not None and signal.multiplex == 'Multiplexor':
-                    multiplexor_elem = lxml.etree.Element(
-                        'Multiplex',
-                        name=signal.name,
-                        offset=str(signal.get_startbit()),
-                        length=str(int(signal.size)))
-                    value = lxml.etree.Element('Value')
-                    if float(signal.min) != 0 or float(signal.calc_min()) != 0:
-                        value.set('min', "%g" % signal.min)  # type: ignore
-                    if float(signal.max) != 1 or float(signal.calc_max()) != 1:
-                        value.set('max', "%g" % signal.max)
-                    label_set = lxml.etree.Element('LabelSet')
-                    for valueVal, valName in sorted(signal.values.items(), key=lambda x: int(x[0])):
-                        label = lxml.etree.Element(
-                            'Label',
-                            name=valName.replace('"', ''),
-                            value=str(valueVal))
-                        label_set.append(label)
+                    multiplexor = signal
+                    multiplexor_elem = create_signal(signal, node_list, signal_type_enums, tag='Multiplex')
             # multiplexor found
             if multiplexor_elem is not None:
                 # ticker all potential muxgroups
-                for i in range(0, 1 << int(multiplexor_elem.get('length'))):
+                for i in range(0, 1 << int(multiplexor.size)):
                     empty = 0
                     muxgroup = lxml.etree.Element('MuxGroup', count=str(i))
                     for signal in frame.signals:
@@ -247,8 +230,6 @@ def dump(dbs, f, **_options):
                             empty = 1
                     if empty == 1:
                         multiplexor_elem.append(muxgroup)
-                        multiplexor_elem.append(value)
-                        multiplexor_elem.append(label_set)
                 message.append(multiplexor_elem)
 
             # standard-signals:
@@ -392,73 +373,7 @@ def load(f, **options):
 
             multiplex = message.find('./' + namespace + 'Multiplex')
             if multiplex is not None:
-                start_bit = 0
-                if 'offset' in multiplex.attrib:
-                    start_bit = int(multiplex.get('offset'))
-
-                signal_size = 1
-                if 'length' in multiplex.attrib:
-                    signal_size = int(multiplex.get('length'))
-
-                is_little_endian = True
-
-                min_value = None
-                max_value = None
-                values = multiplex.find('./' + namespace + 'Value')
-                if values is not None:
-                    if 'min' in values.attrib:
-                        min_value = float_factory(values.get('min'))
-                    if 'max' in values.attrib:
-                        max_value = float_factory(values.get('max'))
-
-                unit = ""
-                offset = float_factory('0')
-                factor = float_factory('1')
-                is_signed = False
-                if 'type' in multiplex.attrib:
-                    if multiplex.get('type') == 'signed':
-                        is_signed = True
-
-                receiver_names = []  # type: typing.List[str]
-                consumers = multiplex.findall('./' + namespace + 'Consumer')
-                for consumer in consumers:
-                    node_refs = consumer.findall('./' + namespace + 'NodeRef')
-                    for node_ref in node_refs:
-                        receiver_names.append(node_list[node_ref.get('id')])
-                new_signal = Signal(
-                    multiplex.get('name'),
-                    start_bit=int(start_bit),
-                    size=int(signal_size),
-                    is_little_endian=is_little_endian,
-                    is_signed=is_signed,
-                    factor=factor,
-                    offset=offset,
-                    unit=unit,
-                    receivers=receiver_names,
-                    multiplex='Multiplexor')
-
-                if min_value is not None:
-                    new_signal.min = min_value
-                if max_value is not None:
-                    new_signal.max = max_value
-
-                if is_little_endian is False:
-                    # motorola/big_endian set/convert startbit
-                    new_signal.set_startbit(start_bit)
-                notes = multiplex.findall('./' + namespace + 'Notes')
-                comment = ""
-                for note in notes:
-                    comment += note.text
-                new_signal.add_comment(comment)
-
-                label_sets = multiplex.findall('./' + namespace + 'LabelSet')
-                for label_set in label_sets:
-                    labels = label_set.findall('./' + namespace + 'Label')
-                    for label in labels:
-                        name = label.get('name')
-                        value = label.get('value')
-                        new_signal.add_values(value, name)
-
+                new_signal = parse_signal(multiplex, 'Multiplexor', namespace, node_list, float_factory)
                 new_frame.add_signal(new_signal)
 
                 mux_groups = multiplex.findall('./' + namespace + 'MuxGroup')
