@@ -1,6 +1,7 @@
 import canmatrix.formats.dbc
 import io
 import textwrap
+import pytest
 
 from canmatrix._canmatrix import CanMatrix
 from canmatrix.ArbitrationId import ArbitrationId
@@ -144,7 +145,15 @@ def test_cycle_times_round_trip():
     assert db2.frame_by_name("cyclic").signal_by_name("sig").cycle_time == 0
 
 
-def test_import_cycle_times():
+@pytest.mark.parametrize("value, cycle_time", [
+    ('"50"', 50),
+    ('50', 50),
+    ('1250', 1250),
+    ('"None"', 0),
+    ('""', 0),
+    ('', 0),
+])
+def test_import_cycle_times(value, cycle_time):
     dbf = io.BytesIO(textwrap.dedent(u'''\
         [PROTOCOL] CAN
         [START_MSG] testFrame,291,8,1,1,S,testBU
@@ -153,14 +162,14 @@ def test_import_cycle_times():
 
         [START_PARAM_VAL]
         [START_PARAM_MSG_VAL]
-        291,S,"GenMsgCycleTime","100"
+        291,S,"GenMsgCycleTime",VALUE
         [END_PARAM_MSG_VAL]
         [START_PARAM_SIG_VAL]
-        291,S,sig,"GenSigCycleTime","50"
+        291,S,sig,"GenSigCycleTime",VALUE
         [END_PARAM_SIG_VAL]
         [END_PARAM_VAL]
-        ''').encode("iso-8859-1"))
+        ''').replace("VALUE", value).encode("iso-8859-1"))
     db = canmatrix.formats.load_flat(dbf, "dbf")
 
-    assert db.frames[0].cycle_time == 100
-    assert db.frames[0].signals[0].cycle_time == 50
+    assert db.frames[0].cycle_time == cycle_time
+    assert db.frames[0].signals[0].cycle_time == cycle_time
