@@ -3,6 +3,8 @@
 import canmatrix.formats.xls
 import decimal
 
+import pytest
+
 
 def test_parse_value_name_collumn():
     value_column = "1..5"
@@ -18,6 +20,25 @@ def test_parse_value_name_collumn():
     assert mini == 0
     assert offset == 0
     assert value_table == {5: "LabelX"}
+
+
+@pytest.mark.parametrize("extension", ["xls", "xlsx"])
+def test_signal_comments_starting_with_mode(tmp_path, extension):
+    signals = [
+        ("Page", "Multiplexor", "Selects the page"),
+        ("Pump", 3, "Mode of the pump"),
+        ("Fan", None, "Mode of the fan"),
+        ("Light", None, "Mode of the light: 0 = off"),
+    ]
+    db = canmatrix.CanMatrix()
+    frame = canmatrix.Frame("Frame", arbitration_id=0x100, size=4)
+    for position, (name, multiplex, comment) in enumerate(signals):
+        frame.add_signal(canmatrix.Signal(name, start_bit=position * 8, size=8, multiplex=multiplex, comment=comment))
+    db.add_frame(frame)
+    path = str(tmp_path / ("out." + extension))
+    canmatrix.formats.dumpp({"": db}, path)
+    db2 = canmatrix.formats.loadp_flat(path)
+    assert [(s.name, s.multiplex, s.comment) for s in db2.frames[0].signals] == signals
 
 
 

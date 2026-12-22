@@ -452,12 +452,8 @@ def load(file, **options):
             # signal_default = get_if_possible(row, 'Signal Default')
             # signal_sna = get_if_possible(row, 'Signal Not Available')
             multiplex = None  # type: typing.Union[str, int, None]
-            if signal_comment is not None and signal_comment.startswith('Mode Signal:'):
-                multiplex = 'Multiplexor'
-                signal_comment = signal_comment[12:]
-            elif signal_comment is not None and signal_comment.startswith('Mode '):
-                mux, signal_comment = signal_comment[4:].split(':', 1)
-                multiplex = int(mux.strip())
+            if signal_comment is not None:
+                multiplex, signal_comment = canmatrix.formats.xls_common.split_multiplex_comment(signal_comment)
 
             signal_byte_order = get_if_possible(row, 'Byteorder')
             if signal_byte_order is not None:

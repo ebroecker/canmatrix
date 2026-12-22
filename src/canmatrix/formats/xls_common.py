@@ -19,6 +19,7 @@
 # OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
 # DAMAGE.
 
+import re
 import typing
 from builtins import *
 
@@ -138,3 +139,14 @@ def get_signal(db, frame, sig, motorola_bit_format, byte_base=1):
         else:
             back_array.append("")
     return front_array, back_array
+
+
+def split_multiplex_comment(comment):
+    # type: (str) -> typing.Tuple[typing.Union[str, int, None], str]
+    """Split the multiplex info that get_signal() writes in front of a comment from the comment."""
+    if comment.startswith("Mode Signal:"):
+        return "Multiplexor", comment[12:].lstrip()
+    match = re.match(r"Mode +(\d+) *:", comment)
+    if match:
+        return int(match.group(1)), comment[match.end():]
+    return None, comment
