@@ -88,6 +88,37 @@ def test_kcd_multiplexor_roundtrip():
         assert set(frame.decode(b"\x10\x05")) == {"Mode", "Second"}
 
 
+def test_kcd_fd_roundtrip():
+    matrix = CanMatrix()
+    matrix.add_frame(canmatrix.Frame("Fd", arbitration_id=canmatrix.ArbitrationId(1), size=64, is_fd=True))
+    matrix.add_frame(canmatrix.Frame("Classic", arbitration_id=canmatrix.ArbitrationId(2), size=8))
+    output = io.BytesIO()
+    canmatrix.formats.dump({"Bench": matrix}, output, "kcd")
+
+    matrix = canmatrix.formats.loads_flat(output.getvalue(), "kcd")
+    assert [(frame.name, frame.size, frame.is_fd) for frame in matrix.frames] == [("Fd", 64, True), ("Classic", 8, False)]
+
+
+def test_kcd_auto_message_length():
+    matrix = canmatrix.formats.loads_flat(b'''
+        <NetworkDefinition xmlns="http://kayak.2codeornot2code.org/1.0">
+          <Document name="Example"/>
+          <Bus name="Bench">
+            <Message id="0x001" name="Auto" length="auto">
+              <Signal name="Little" offset="8" length="9"/>
+            </Message>
+            <Message id="0x002" name="AutoBig" length="auto">
+              <Signal name="Big" offset="0" length="12" endianess="big"/>
+            </Message>
+            <Message id="0x003" name="Default">
+              <Signal name="Little" offset="0" length="8"/>
+            </Message>
+          </Bus>
+        </NetworkDefinition>
+    ''', "kcd")
+    assert [(frame.name, frame.size) for frame in matrix.frames] == [("Auto", 3), ("AutoBig", 2), ("Default", 1)]
+
+
 def test_dump_matrix():
     matrix = CanMatrix()
 
