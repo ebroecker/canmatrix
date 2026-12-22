@@ -124,3 +124,43 @@ def test_define_defaults_round_trip():
     assert db2.frame_defines["GenMsgSendType"].definition == "INT 0 7"
     assert db2.frame_defines["GenMsgSendType"].defaultValue == "3"
     assert db2.frame_defines["GenMsgCycleTime"].definition == "INT 0 65535"
+
+
+def test_cycle_times_round_trip():
+    db = CanMatrix()
+    frame = Frame("cyclic", arbitration_id=ArbitrationId(id=0x123), size=8, cycle_time=100)
+    frame.add_signal(Signal("cyclicSig", start_bit=0, size=8, is_little_endian=True, cycle_time=50))
+    frame.add_signal(Signal("sig", start_bit=8, size=8, is_little_endian=True))
+    db.add_frame(frame)
+    db.add_frame(Frame("event", arbitration_id=ArbitrationId(id=0x124), size=8))
+
+    outdbf = io.BytesIO()
+    canmatrix.formats.dump(db, outdbf, "dbf")
+    db2 = canmatrix.formats.load_flat(io.BytesIO(outdbf.getvalue()), "dbf")
+
+    assert db2.frame_by_name("cyclic").cycle_time == 100
+    assert db2.frame_by_name("event").cycle_time == 0
+    assert db2.frame_by_name("cyclic").signal_by_name("cyclicSig").cycle_time == 50
+    assert db2.frame_by_name("cyclic").signal_by_name("sig").cycle_time == 0
+
+
+def test_import_cycle_times():
+    dbf = io.BytesIO(textwrap.dedent(u'''\
+        [PROTOCOL] CAN
+        [START_MSG] testFrame,291,8,1,1,S,testBU
+        [START_SIGNALS] sig,8,1,0,U,255,0,1,0,1,,,
+        [END_MSG]
+
+        [START_PARAM_VAL]
+        [START_PARAM_MSG_VAL]
+        291,S,"GenMsgCycleTime","100"
+        [END_PARAM_MSG_VAL]
+        [START_PARAM_SIG_VAL]
+        291,S,sig,"GenSigCycleTime","50"
+        [END_PARAM_SIG_VAL]
+        [END_PARAM_VAL]
+        ''').encode("iso-8859-1"))
+    db = canmatrix.formats.load_flat(dbf, "dbf")
+
+    assert db.frames[0].cycle_time == 100
+    assert db.frames[0].signals[0].cycle_time == 50

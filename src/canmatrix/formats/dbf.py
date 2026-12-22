@@ -328,6 +328,10 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
             # receiver is only given in the signals, so do propagate the receiver to the frame:
             frame.update_receiver()
     db.enum_attribs_to_values()
+    for frame in db.frames:
+        frame.cycle_time = int(float(frame.attributes.get("GenMsgCycleTime", 0)))
+        for signal in frame.signals:
+            signal.cycle_time = int(float(signal.attributes.get("GenSigCycleTime", 0)))
     free_signals_dummy_frame = db.frame_by_name("VECTOR__INDEPENDENT_SIG_MSG")
     if free_signals_dummy_frame is not None and free_signals_dummy_frame.arbitration_id == 0x40000000:
         db.signals = free_signals_dummy_frame.signals
@@ -370,6 +374,13 @@ def dump(mydb, f, **options):
     initial_values_of_all_singals = [x.initial_value for y in db.frames for x in y.signals]
     if len(initial_values_of_all_singals) > 0 and (max(initial_values_of_all_singals) > 0 or min(initial_values_of_all_singals)) < 0:
         db.add_signal_defines("GenSigStartValue", 'FLOAT 0 100000000000')
+
+    for frame in db.frames:
+        if frame.cycle_time != 0:
+            frame.add_attribute("GenMsgCycleTime", frame.cycle_time)
+        for signal in frame.signals:
+            if signal.cycle_time != 0:
+                signal.add_attribute("GenSigCycleTime", signal.cycle_time)
 
     # Frames
     for frame in db.frames:
