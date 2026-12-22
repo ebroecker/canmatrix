@@ -518,12 +518,12 @@ def load(file, **options):
         factor = get_if_possible(row, 'Function / Increment Unit')
         if factor is not None:
             factor = factor.strip()
-            if " " in factor and factor[0].isdigit():
+            if " " in factor and factor.lstrip("-")[:1].isdigit():
                 (factor, unit) = factor.split(" ", 1)
                 factor = factor.strip()
                 unit = unit.strip()
                 new_signal.unit = unit
-                new_signal.factor = float(factor)
+                new_signal.factor = new_signal.float_factory(factor)
             else:
                 unit = factor.strip()
                 new_signal.unit = unit

@@ -133,3 +133,22 @@ def test_dumpp_paths(tmp_path, path_type):
 
     reloaded = canmatrix.formats.loadp(str(tmp_path / "output_CAN.DBC"))[""]
     assert reloaded.frames[0].name == "TestFrame"
+
+
+@pytest.mark.parametrize("extension", ["xls", "xlsx"])
+@pytest.mark.parametrize("factor", ["0.1", "-0.5"])
+def test_excel_factor_roundtrip(tmp_path, extension, factor):
+    matrix = CanMatrix()
+    frame = canmatrix.Frame("Frame", arbitration_id=0x100, size=8)
+    frame.add_signal(canmatrix.Signal("Volt", start_bit=0, size=8, is_signed=False, factor=factor, unit="V"))
+    frame.add_signal(canmatrix.Signal("NoUnit", start_bit=8, size=8, is_signed=False, factor=factor))
+    matrix.add_frame(frame)
+    path = str(tmp_path / ("out." + extension))
+    canmatrix.formats.dumpp({"": matrix}, path)
+
+    frame = canmatrix.formats.loadp_flat(path).frames[0]
+    assert [signal.factor for signal in frame.signals] == [Decimal(factor), Decimal(factor)]
+    assert frame.signal_by_name("Volt").unit == "V"
+    for signal in frame.signals:
+        decoded = frame.decode(b"\x05" * 8)[signal.name]
+        assert decoded.phys_value == 5 * Decimal(factor) + signal.offset
