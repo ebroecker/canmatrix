@@ -542,7 +542,7 @@ def load(file, **options):
         factor = sh.cell(row_num, index['function']).value
         if isinstance(factor, str):
             factor = factor.strip()
-            if " " in factor and factor[0].isdigit():
+            if " " in factor and factor.lstrip("-")[:1].isdigit():
                 (factor, unit) = factor.strip().split(" ", 1)
                 factor = factor.strip()
                 unit = unit.strip()
