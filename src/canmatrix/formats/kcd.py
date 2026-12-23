@@ -191,6 +191,8 @@ def dump(dbs, f, **_options):
 
             if frame.arbitration_id.extended == 1:
                 message.set("format", "extended")
+            if frame.is_fd:
+                message.set("fd", "true")
             if frame.effective_cycle_time != 0:
                 message.set("triggered", "true")
                 message.set("interval", "%d" % int(frame.effective_cycle_time))
@@ -362,7 +364,11 @@ def load(f, **options):
             if 'interval' in message.attrib:
                 new_frame.cycle_time = int(message.get('interval'))
 
-            if 'length' in message.attrib:
+            if message.get('fd') in ("true", "1"):
+                new_frame.is_fd = True
+
+            # "auto" is the default, the length is then computed from the signals
+            if message.get('length', "auto") != "auto":
                 dlc = int(message.get('length'))
                 new_frame.size = dlc
 
