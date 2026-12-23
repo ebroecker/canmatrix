@@ -90,6 +90,15 @@ def _frame_format(frame):  # type: (Frame) -> str
     return 'X' if frame.arbitration_id.extended else 'S'
 
 
+def decode_cycle_time(value):
+    # type: (typing.Any) -> int
+    try:
+        return int(float(value))
+    except (ValueError, OverflowError):
+        # the attribute can be empty or no number
+        return 0
+
+
 def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatrix
     dbf_import_encoding = options.get("dbfImportEncoding", 'iso-8859-1')
     float_factory = FloatFactory.get_float_factory()
@@ -161,7 +170,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 (bo_id, tem_s, signal_name, attrib, value) = line.split(',', 4)
                 db.frame_by_id(_arbitration_id(bo_id, tem_s))\
                     .signal_by_name(signal_name)\
-                    .add_attribute(attrib.replace('"', ''), value[1:-1])
+                    .add_attribute(attrib.replace('"', ''), value.strip('"'))
 
         elif mode == 'ParamSig':
             if line.startswith("[END_PARAM_SIG]"):
@@ -328,6 +337,10 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
             # receiver is only given in the signals, so do propagate the receiver to the frame:
             frame.update_receiver()
     db.enum_attribs_to_values()
+    for frame in db.frames:
+        frame.cycle_time = decode_cycle_time(frame.attributes.get("GenMsgCycleTime", 0))
+        for signal in frame.signals:
+            signal.cycle_time = decode_cycle_time(signal.attributes.get("GenSigCycleTime", 0))
     free_signals_dummy_frame = db.frame_by_name("VECTOR__INDEPENDENT_SIG_MSG")
     if free_signals_dummy_frame is not None and free_signals_dummy_frame.arbitration_id == 0x40000000:
         db.signals = free_signals_dummy_frame.signals
@@ -370,6 +383,13 @@ def dump(mydb, f, **options):
     initial_values_of_all_singals = [x.initial_value for y in db.frames for x in y.signals]
     if len(initial_values_of_all_singals) > 0 and (max(initial_values_of_all_singals) > 0 or min(initial_values_of_all_singals)) < 0:
         db.add_signal_defines("GenSigStartValue", 'FLOAT 0 100000000000')
+
+    for frame in db.frames:
+        if frame.cycle_time != 0:
+            frame.add_attribute("GenMsgCycleTime", frame.cycle_time)
+        for signal in frame.signals:
+            if signal.cycle_time != 0:
+                signal.add_attribute("GenSigCycleTime", signal.cycle_time)
 
     # Frames
     for frame in db.frames:
