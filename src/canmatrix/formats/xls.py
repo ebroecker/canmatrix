@@ -473,13 +473,7 @@ def load(file, **options):
             signal_length = int(sh.cell(row_num, index['signalLength']).value)
             signal_default = sh.cell(row_num, index['signalDefault']).value
             signal_sna = sh.cell(row_num, index['signalSNA']).value
-            multiplex = None  # type: typing.Union[str, int, None]
-            if signal_comment.startswith('Mode Signal:'):
-                multiplex = 'Multiplexor'
-                signal_comment = signal_comment[12:]
-            elif signal_comment.startswith('Mode '):
-                mux, signal_comment = signal_comment[4:].split(':', 1)
-                multiplex = int(mux.strip())
+            multiplex, signal_comment = canmatrix.formats.xls_common.split_multiplex_comment(signal_comment)
 
             if index.get("byteorder", False):
                 signal_byte_order = sh.cell(row_num, index['byteorder']).value
