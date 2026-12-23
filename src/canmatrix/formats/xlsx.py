@@ -410,6 +410,7 @@ def load(file, **options):
             # new frame detected
         if row[column_heads.index('ID')].value != frame_id:
             # new Frame
+            signal_name = ""  # reset so the first signal of a new frame is never skipped
             frame_id = row[column_heads.index('ID')].value
             frame_name = row[column_heads.index('Frame Name')].value
             cycle_time = get_if_possible(row, 'Cycle Time [ms]', '0')
