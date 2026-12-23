@@ -428,6 +428,28 @@ def test_attributes_with_spaces_before_semicolumn():
     assert matrix.frames[1].attribute("someAttribute", matrix) == 'asd'
 
 
+@pytest.mark.parametrize("name, value", [
+    ("Manufacturer", "Example Company"),
+    ("Version", "1.0; released"),
+    ("Remark", 'the "new" bus'),
+    ("Net.Name", "Body"),
+    ("Net Name", "Body"),
+])
+def test_network_attribute_with_spaces(name, value):
+    dbc = io.BytesIO(textwrap.dedent(u'''\
+    BO_ 8 Frame_1: 8 Vector__XXX
+    BA_DEF_ "{0}" STRING ;
+    BA_ "{0}" "{1}";
+    ''').format(name, value).encode('utf-8'))
+    matrix = canmatrix.formats.dbc.load(dbc, dbcImportEncoding="utf8")
+    assert matrix.attributes[name] == value
+
+    out_file = io.BytesIO()
+    canmatrix.formats.dump(matrix, out_file, "dbc")
+    matrix = canmatrix.formats.loads_flat(out_file.getvalue(), import_type="dbc")
+    assert matrix.attributes[name] == value
+
+
 def test_cycle_time_handling():
     dbc = io.BytesIO(textwrap.dedent(u'''\
         BO_ 17 Frame_1: 8 Vector__XXX
@@ -818,6 +840,7 @@ def test_multiplexer_indicator_in_signal_line(indicator, is_multiplexer, multipl
     b'BA_ "a" BO_ 100 ' + b' ' * 100000 + b'x',
     b'BA_ "a" SG_ 100 s ' + b' ' * 100000 + b'x',
     b'BA_ "a" BU_ E ' + b' ' * 100000 + b'x',
+    b'BA_ "a" ' + b' ' * 100000 + b'x',
     b'SG_MUL_VAL_ 100 s m ' + b' ' * 100000 + b'x',
     b'SIG_VALTYPE_ 100 s' + b':' * 40000,
     b'EV_ a: 0 [0|1] "" 0 1 x ' + b' ' * 100000 + b'x',
