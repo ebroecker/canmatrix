@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
 import os
-import shutil
 import sys
 import tempfile
 
@@ -328,8 +327,6 @@ def test_merge(tmpdir, run):
     inputFile1 = create_dbc_with_special_char()
     inputFile2 = create_dbc()
 
-    if inputFile1[1] == ":":
-        inputFile1 = inputFile1[2:]
     result = run("--merge", inputFile1, inputFile2, "tmp2.dbc")
     with open("tmp2.dbc", "rb") as fd:
         content = fd.read()
@@ -355,11 +352,7 @@ def test_merge(tmpdir, run):
 def test_merge_frame_into_named_matrix(tmpdir, run):
     # the arxml matrix is keyed by its cluster name, the merged dbc by ""
     inputFile = str(here / "arxml" / "ARXML_min_max.arxml")
-    # --merge splits on ":", so the drive letter has to go; keep the file on
-    # the same drive as the cwd by copying it to tmp_dir like test_merge does
-    mergeFile = shutil.copy(str(here / "dbc" / "test.dbc"), tmp_dir)
-    if mergeFile[1] == ":":
-        mergeFile = mergeFile[2:]
+    mergeFile = str(here / "dbc" / "test.dbc")
     result = run("--merge", mergeFile + ":frame=testFrame1", inputFile, "tmp5.dbc")
     assert result.ret == 0
     with open("tmp5_New_CanCluster.dbc", "rb") as fd:

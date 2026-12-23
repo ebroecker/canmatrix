@@ -21,6 +21,7 @@
 
 import copy
 import logging
+import re
 import sys
 import typing
 from builtins import *
@@ -100,7 +101,8 @@ def convert(infile, out_file_name, **options):  # type: (str, str, **str) -> Non
         if 'merge' in options and options['merge'] is not None:
             merge_files = options['merge'].split(',')
             for database in merge_files:
-                merge_string = database.split(':')
+                # split only in front of an option like "frame=", not after a drive letter
+                merge_string = re.split(r":(?=\w+=)", database)
                 db_temp_list = canmatrix.formats.loadp(merge_string[0])
                 for dbTemp in db_temp_list:
                     if merge_string.__len__() == 1:
