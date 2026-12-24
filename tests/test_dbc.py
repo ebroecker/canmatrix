@@ -795,6 +795,8 @@ def test_multiplexer_indicator_in_signal_line(indicator, is_multiplexer, multipl
     assert signal.receivers == ["CCL_TEST"]
 
 
+# Short IDs keep PYTEST_CURRENT_TEST within Windows' environment-variable limit.
+# Update the ID count when adding or removing cases.
 @pytest.mark.parametrize("line", [
     b'BO_ 200 ' + b':' * 20000,
     b'BA_DEF_ ' + b'" ' * 20000,
@@ -822,7 +824,7 @@ def test_multiplexer_indicator_in_signal_line(indicator, is_multiplexer, multipl
     b'SIG_VALTYPE_ 100 s' + b':' * 40000,
     b'EV_ a: 0 [0|1] "" 0 1 x ' + b' ' * 100000 + b'x',
     b'EV_ a: 0 [0|1] ""' + b'" 1 1 x ' * 10000,
-])
+], ids=[f"case_{index}" for index in range(26)])
 def test_long_lines_without_semicolon_are_parsed_fast(line):
     # lines without the closing ';' must not cause polynomial regex
     # backtracking while loading (see also #951)
