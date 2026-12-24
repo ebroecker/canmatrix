@@ -15,6 +15,26 @@ import canmatrix.formats.dbc
 import canmatrix.formats.sym
 
 
+def test_export_multiplexor_without_multiplexed_signals():
+    dbc = io.BytesIO(textwrap.dedent(u'''\
+        BO_ 2 OnlyMultiplexor: 8 Vector__XXX
+         SG_ Page M : 0|8@1+ (1,0) [0|255] "" Vector__XXX
+         SG_ Speed : 8|16@1+ (0.5,0) [0|100] "km/h" Vector__XXX
+        ''').encode('utf-8'))
+    matrix = canmatrix.formats.dbc.load(dbc)
+
+    f = io.BytesIO()
+    canmatrix.formats.sym.dump(matrix, f)
+    f.seek(0)
+    frame = canmatrix.formats.sym.load(f).frame_by_name("OnlyMultiplexor")
+
+    assert frame.size == 8
+    assert [signal.name for signal in frame.signals] == ["Page", "Speed"]
+    decoded = frame.decode(bytearray([3, 40, 0, 0, 0, 0, 0, 0]))
+    assert decoded["Page"].raw_value == 3
+    assert decoded["Speed"].phys_value == 20
+
+
 def test_colliding_mux_values():
     f = io.BytesIO(
         textwrap.dedent(

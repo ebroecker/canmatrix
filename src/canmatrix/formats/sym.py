@@ -236,10 +236,10 @@ Title=\"{}\"
             else:
                 id_type += "Type=Standard\n"
 
-            # check if frame has multiplexed signals
+            # check if frame has multiplexed signals, a multiplexor alone is written as a normal signal
             multiplex = 0
             for signal in frame.signals:
-                if signal.multiplex is not None:
+                if signal.multiplex is not None and signal.multiplex != 'Multiplexor':
                     multiplex = 1
 
             if multiplex == 1:
