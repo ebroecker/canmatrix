@@ -167,6 +167,36 @@ def test_dumpp_paths(tmp_path, path_type):
 
 
 @pytest.mark.parametrize("extension", ["xls", "xlsx"])
+def test_excel_keeps_all_digits_of_factor(tmp_path, extension):
+    matrix = CanMatrix()
+    frame = canmatrix.Frame("Frame", arbitration_id=0x100, size=8)
+    frame.add_signal(canmatrix.Signal("Angle", start_bit=0, size=16, is_signed=False, factor="0.0054931640625", unit="deg"))
+    frame.add_signal(canmatrix.Signal("Ratio", start_bit=16, size=16, is_signed=False, factor="0.0009765625"))
+    matrix.add_frame(frame)
+    path = str(tmp_path / ("out." + extension))
+    canmatrix.formats.dumpp({"": matrix}, path)
+
+    frame = canmatrix.formats.loadp_flat(path).frames[0]
+    assert frame.signal_by_name("Angle").factor == Decimal("0.0054931640625")
+    assert frame.signal_by_name("Ratio").factor == Decimal("0.0009765625")
+
+
+def test_xlsx_keeps_all_digits_of_range(tmp_path):
+    matrix = CanMatrix()
+    frame = canmatrix.Frame("Frame", arbitration_id=0x100, size=8)
+    frame.add_signal(canmatrix.Signal("Counter", start_bit=0, size=32, is_signed=False))
+    frame.add_signal(canmatrix.Signal(
+        "Angle", start_bit=32, size=16, is_signed=False, factor="0.0054931640625", max="359.9945068359375"))
+    matrix.add_frame(frame)
+    path = str(tmp_path / "out.xlsx")
+    canmatrix.formats.dumpp({"": matrix}, path)
+
+    frame = canmatrix.formats.loadp_flat(path).frames[0]
+    assert frame.signal_by_name("Counter").max == 4294967295
+    assert frame.signal_by_name("Angle").max == Decimal("359.9945068359375")
+
+
+@pytest.mark.parametrize("extension", ["xls", "xlsx"])
 @pytest.mark.parametrize("factor", ["0.1", "-0.5"])
 def test_excel_factor_roundtrip(tmp_path, extension, factor):
     matrix = CanMatrix()
