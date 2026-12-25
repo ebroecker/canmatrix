@@ -24,6 +24,7 @@
 # xls-files are the can-matrix-definitions displayed in Excel
 
 import logging
+import re
 import typing
 from builtins import *
 
@@ -355,6 +356,24 @@ def dump(db, filename, **options):
     workbook.save(filename=filename)
 
 
+def parse_value_table(value):
+    # type: (str) -> typing.Dict[int, str]
+    """Parse a value table that dump() wrote into a single cell, one "value: name" per line."""
+    value_table = {}  # type: typing.Dict[int, str]
+    number = None  # type: typing.Optional[int]
+    for line in value.split("\n"):
+        match = re.match(r"(-?\d+): (.*)", line)
+        if match:
+            number = int(match.group(1))
+            value_table[number] = match.group(2)
+        elif number is not None:
+            # name with a line break
+            value_table[number] += "\n" + line
+        else:
+            return {}
+    return value_table
+
+
 def load(file, **options):
     # type: (typing.BinaryIO, **str) -> canmatrix.CanMatrix
 
@@ -503,6 +522,11 @@ def load(file, **options):
         value = get_if_possible(row, 'Value')
         if value is not None:
             value = str(value)
+            value_table = parse_value_table(value)
+            if value_table:
+                for number, name in value_table.items():
+                    new_signal.add_values(number, name)
+                value = None
         value_name = get_if_possible(row, 'Name / Phys. Range')
 
         if value_name == 0 or value_name is None:
