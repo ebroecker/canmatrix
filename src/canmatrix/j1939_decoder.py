@@ -88,9 +88,9 @@ class j1939_decoder(object):
             self._data = self._data + can_data[1:min(8, self.bytes_left + 1)]
             self.bytes_left = max(self.bytes_left - 7, 0)
 
-            if self.count_succesive_frames == 0:
+            if self.bytes_left == 0:
                 #print(self._data)
-                frame = matrix.frame_by_pgn(self.transfered_pgn)
+                frame = matrix.frame_by_pgn(self.transfered_pgn) if matrix is not None else None
                 if frame is not None:
                     signals = frame.decode(self._data)
                     return ("BAM last data", signals)
