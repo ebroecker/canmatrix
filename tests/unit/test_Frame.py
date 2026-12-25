@@ -116,6 +116,14 @@ def test_frame_create_dummy_signals_covers_all_bits():
     assert frame.get_frame_layout().count([]) == 0
 
 
+def test_frame_create_dummy_signals_keeps_used_last_bit():
+    frame = Frame(size=1)
+    # big endian start_bit 7 is the last bit of the layout
+    frame.add_signal(Signal(start_bit=7, size=1, is_little_endian=False))
+    frame.create_dummy_signals()
+    assert [(s.start_bit, s.size) for s in frame.signals] == [(7, 1), (0, 7)]
+
+
 def test_frame_update_receivers():
     frame = Frame(size=1)
     frame.add_signal(Signal(start_bit=0, size=3, receivers=["GW", "Keyboard"]))
