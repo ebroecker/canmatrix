@@ -328,7 +328,7 @@ def dump(db, filename, **options):
                 write_excel_line(worksheet, row, front_col, frontRow, signal_style)
 
                 if float(sig.min) != 0 or float(sig.max) != 1.0:
-                    back_row.insert(0, str("%g..%g" % (sig.min, sig.max)))  # type: ignore
+                    back_row.insert(0, canmatrix.formats.xls_common.get_range(sig))
                 else:
                     back_row.insert(0, "")
                 back_row.insert(0, "")
