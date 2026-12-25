@@ -51,3 +51,30 @@ def test_xls_keeps_standard_and_extended_frame_with_same_id(tmp_path):
     canmatrix.formats.dumpp({"": db}, str(tmp_path / "out.xls"))
     db2 = canmatrix.formats.loadp(str(tmp_path / "out.xls"))[""]
     assert sorted((f.name, f.arbitration_id.extended) for f in db2.frames) == [("Ext", True), ("Std", False)]
+
+
+@pytest.mark.parametrize("empty_first", [True, False])
+def test_xls_frame_without_signals(tmp_path, empty_first):
+    db = canmatrix.CanMatrix()
+    db.add_ecu(canmatrix.Ecu("Gateway"))
+    speed = canmatrix.Frame("Speed", arbitration_id=0x100, size=8)
+    speed.add_signal(canmatrix.Signal("Velocity", size=16, is_signed=False, factor=decimal.Decimal("0.1"), unit="km/h"))
+    empty = canmatrix.Frame("Empty", arbitration_id=0x200, size=8, transmitters=["Gateway"])
+    for frame in (empty, speed) if empty_first else (speed, empty):
+        db.add_frame(frame)
+    canmatrix.formats.dumpp({"": db}, str(tmp_path / "out.xls"))
+
+    db2 = canmatrix.formats.loadp(str(tmp_path / "out.xls"))[""]
+
+    signal = db2.frame_by_name("Speed").signal_by_name("Velocity")
+    assert signal.factor == decimal.Decimal("0.1")
+    assert signal.unit == "km/h"
+    assert db2.frame_by_name("Empty").signals == []
+    assert db2.frame_by_name("Empty").transmitters == ["Gateway"]
+
+
+def test_xls_only_frame_without_signals(tmp_path):
+    db = canmatrix.CanMatrix()
+    db.add_frame(canmatrix.Frame("Empty", arbitration_id=0x200, size=8))
+    canmatrix.formats.dumpp({"": db}, str(tmp_path / "out.xls"))
+    assert [f.name for f in canmatrix.formats.loadp(str(tmp_path / "out.xls"))[""].frames] == ["Empty"]
