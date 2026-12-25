@@ -22,11 +22,43 @@
 # this script exports lua files for use with wireshark as dissector
 
 import textwrap
+import re
 import typing
 
 import canmatrix
 
 extension = "lua"
+
+
+_LUA_KEYWORDS = frozenset((
+    "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in",
+    "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while",
+))
+
+
+def _identifier(name):  # type: (str) -> str
+    """Turn a frame or signal name into a valid Lua identifier.
+
+    Names come from the imported database and may contain arbitrary
+    characters; they must never be written into the generated code verbatim.
+    """
+    ident = re.sub(r"\W", "_", str(name), flags=re.ASCII)
+    if not ident or ident[0].isdigit() or ident in _LUA_KEYWORDS:
+        ident = "_" + ident
+    return ident
+
+
+def _string_literal(value):  # type: (typing.Any) -> str
+    """Return a double quoted Lua string literal for value."""
+    escaped = []
+    for char in str(value):
+        if char in ('"', "\\"):
+            escaped.append("\\" + char)
+        elif ord(char) < 0x20 or ord(char) == 0x7f:
+            escaped.append("\\%03d" % ord(char))
+        else:
+            escaped.append(char)
+    return '"' + "".join(escaped) + '"'
 
 
 def get_coorect_bits_for_signal(frame, signal, signal_size = None):
@@ -44,16 +76,17 @@ def create_dissect_signal(frame, signal, indent = 0):
     dissector_string = ""
 
     bits_for_signal = get_coorect_bits_for_signal(frame, signal)
+    field = _identifier(frame.name) + "_" + _identifier(signal.name)
 
     if signal.is_signed and not signal.is_float:
         dissector_string += ' '*indent + '    is_signed =  {}\n'.format(get_coorect_bits_for_signal(frame, signal, 1))
         dissector_string += ' '*indent +'    if is_signed == 1 then\n'
-        dissector_string += ' '*indent +'      my_frame_tree:add({}_{}, {} - {})\n'.format(frame.name, signal.name, bits_for_signal, 1 << signal.size)
+        dissector_string += ' '*indent +'      my_frame_tree:add({}, {} - {})\n'.format(field, bits_for_signal, 1 << signal.size)
         dissector_string += ' '*indent +'    else\n'
-        dissector_string += ' '*indent +'      my_frame_tree:add({}_{}, {})\n'.format(frame.name, signal.name, bits_for_signal)
+        dissector_string += ' '*indent +'      my_frame_tree:add({}, {})\n'.format(field, bits_for_signal)
         dissector_string += ' '*indent +'    end\n'
     else:
-        dissector_string += ' '*indent + "    my_frame_tree:add({}_{}, {})\n".format(frame.name, signal.name, bits_for_signal)
+        dissector_string += ' '*indent + "    my_frame_tree:add({}, {})\n".format(field, bits_for_signal)
     return dissector_string
 
 
@@ -79,21 +112,23 @@ def dump(db, f, **options):  # type: (canmatrix.CanMatrix, typing.IO, **typing.A
 
 
     for frame in db.frames:
-        wireshark_dissector += "--- Frame: {}\n".format(frame.name)
-        wireshark_dissector += '{} = Proto("{}", "{}") \n'.format(frame.name, frame.name, frame.name)
+        frame_ident = _identifier(frame.name)
+        frame_name = _string_literal(frame.name)
+        wireshark_dissector += "--- Frame: {}\n".format(frame_ident)
+        wireshark_dissector += '{} = Proto("{}", {}) \n'.format(frame_ident, frame_ident, frame_name)
 
         for signal in frame.signals:
+            signal_ident = _identifier(signal.name)
+            field = frame_ident + "_" + signal_ident
+            abbrev = '"can.{}.{}"'.format(frame_ident, signal_ident)
+            signal_name = _string_literal(signal.name)
             if signal.is_float:
-                wireshark_dissector += u'{}_{} = ProtoField.float("can.{}.{}", "{}")\n'.format(frame.name,
-                                                                                                         signal.name,
-                                                                                                         frame.name,
-                                                                                                         signal.name,
-                                                                                                         signal.name)
+                wireshark_dissector += u'{} = ProtoField.float({}, {})\n'.format(field, abbrev, signal_name)
             else:
-                wireshark_dissector += u'{}_{} = ProtoField.int32("can.{}.{}", "{}", base.DEC)\n'.format(frame.name, signal.name, frame.name, signal.name, signal.name)
+                wireshark_dissector += u'{} = ProtoField.int32({}, {}, base.DEC)\n'.format(field, abbrev, signal_name)
 
-        wireshark_dissector += "{}.fields = {{".format(frame.name)
-        wireshark_dissector += ",".join([frame.name + "_" + s.name for s in frame.signals])
+        wireshark_dissector += "{}.fields = {{".format(frame_ident)
+        wireshark_dissector += ",".join([frame_ident + "_" + _identifier(s.name) for s in frame.signals])
         wireshark_dissector += "}\n\n"
 
 
@@ -101,15 +136,15 @@ def dump(db, f, **options):  # type: (canmatrix.CanMatrix, typing.IO, **typing.A
     wireshark_dissector += "  reversed_pdu = do_reverse_pdu(pdu, dlc)\n"
 
     for frame in db.frames:
-        wireshark_dissector += "  if can_id == {} then\n".format(frame.arbitration_id.id)
-        wireshark_dissector += "    local my_frame_tree = framesubtree:add({}, pdu(0, dlc))\n".format(frame.name)
+        wireshark_dissector += "  if can_id == {} then\n".format(int(frame.arbitration_id.id))
+        wireshark_dissector += "    local my_frame_tree = framesubtree:add({}, pdu(0, dlc))\n".format(_identifier(frame.name))
         wireshark_dissector += "    local is_signed\n"
         if frame.is_multiplexed and not frame.is_complex_multiplexed:
             multiplexer = frame.get_multiplexer
             wireshark_dissector += u'    local muxer = {}\n'.format(get_coorect_bits_for_signal(frame,multiplexer))
             for signal in frame.signals:
                 if signal != multiplexer and signal.mux_val is not None:
-                    wireshark_dissector += '    if muxer == {} then \n'.format(signal.mux_val)
+                    wireshark_dissector += '    if muxer == {} then \n'.format(int(signal.mux_val))
                     wireshark_dissector += create_dissect_signal(frame, signal, indent=2)
                     wireshark_dissector += '    end\n'
                 elif signal != multiplexer:
