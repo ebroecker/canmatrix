@@ -562,6 +562,8 @@ class Frame(object):
                     break
             else:
                 raise MissingMuxSignal
+            if isinstance(muxVal, str):
+                muxVal = muxSignal.phys2raw(muxVal)
             # create list of signals which belong to muxgroup
             encodeSignals = [muxSignal.name]
             for signal in self.signals:
