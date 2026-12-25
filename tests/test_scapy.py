@@ -52,3 +52,23 @@ def test_scapy_get_fmt():
     assert canmatrix.formats.scapy.get_fmt(Signal(is_little_endian=False, is_float=False, is_signed=True)) == ">b"
 
 
+
+def test_scapy_names_and_unit_cannot_inject_code():
+    import ast
+
+    unit = 'km/h" if __import__("os").system("echo pwned") else "'
+    db = CanMatrix()
+    frame = Frame('frame;import os')
+    frame.add_signal(Signal('sig") or __import__("os").system("echo pwned") or ("', start_bit=0, size=8, unit=unit))
+    db.add_frame(frame)
+
+    outscapy = io.BytesIO()
+    canmatrix.formats.dump(db, outscapy, "scapy")
+    tree = ast.parse(outscapy.getvalue().decode("utf8"))
+
+    calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)]
+    assert not any(isinstance(call.func, ast.Name) and call.func.id == "__import__" for call in calls)
+    assert [node.name for node in ast.walk(tree) if isinstance(node, ast.ClassDef)] == ["frame_import_os"]
+    signal_field = next(call for call in calls if getattr(call.func, "id", None) == "SignalField")
+    keywords = {keyword.arg: keyword.value for keyword in signal_field.keywords}
+    assert isinstance(keywords["unit"], ast.Constant) and keywords["unit"].value == unit

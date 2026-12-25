@@ -22,6 +22,9 @@
 # this script exports scapy python files
 # https://scapy.readthedocs.io/en/latest/advanced_usage.html#automotive-usage
 
+import json
+import keyword
+import re
 import textwrap
 import typing
 from builtins import *
@@ -29,6 +32,23 @@ from builtins import *
 import canmatrix
 
 extension = "py"
+
+
+def _identifier(name):  # type: (str) -> str
+    """Turn a frame or signal name into a valid Python identifier.
+
+    Names come from the imported database and may contain arbitrary
+    characters; they must never be written into the generated code verbatim.
+    """
+    ident = re.sub(r"\W", "_", str(name), flags=re.ASCII)
+    if not ident or ident[0].isdigit() or keyword.iskeyword(ident):
+        ident = "_" + ident
+    return ident
+
+
+def _string_literal(value):  # type: (typing.Any) -> str
+    """Return a Python string literal for value."""
+    return json.dumps(str(value), ensure_ascii=False)
 
 
 def get_fmt(signal):  # type: (canmatrix.Signal) -> str
@@ -47,9 +67,9 @@ def get_fmt(signal):  # type: (canmatrix.Signal) -> str
     return fmt
 
 def signal_field_line(signal):
-    return   u'SignalField("{}", default=0, start={}, size={}, scaling={}, offset={}, unit="{}", fmt="{}"),'.format(
-        signal.name, signal.get_startbit(bit_numbering=1), signal.size, signal.factor, signal.offset,
-        signal.unit, get_fmt(signal))
+    return   u'SignalField("{}", default=0, start={}, size={}, scaling={}, offset={}, unit={}, fmt="{}"),'.format(
+        _identifier(signal.name), int(signal.get_startbit(bit_numbering=1)), int(signal.size), signal.factor,
+        signal.offset, _string_literal(signal.unit), get_fmt(signal))
 
 def dump(db, f, **options):  # type: (canmatrix.CanMatrix, typing.IO, **typing.Any) -> None
     scapy_decoder = textwrap.dedent("""    #!/usr/bin/env python
@@ -61,7 +81,7 @@ def dump(db, f, **options):  # type: (canmatrix.CanMatrix, typing.IO, **typing.A
     """)
 
     for frame in db.frames:
-        scapy_decoder += "class " + frame.name + "(SignalPacket):\n"
+        scapy_decoder += "class " + _identifier(frame.name) + "(SignalPacket):\n"
         scapy_decoder += "    fields_desc = [\n"
 
         if frame.is_multiplexed and not frame.is_complex_multiplexed:
@@ -69,7 +89,7 @@ def dump(db, f, **options):  # type: (canmatrix.CanMatrix, typing.IO, **typing.A
             scapy_decoder += u'        ' + signal_field_line(multiplexer) + '\n'
             for signal in frame.signals:
                 if signal != multiplexer and signal.mux_val is not None:
-                    scapy_decoder += u'        ConditionalField(' + signal_field_line(signal) + ' lambda p: p.{} == {}),\n'.format(multiplexer.name, signal.mux_val)
+                    scapy_decoder += u'        ConditionalField(' + signal_field_line(signal) + ' lambda p: p.{} == {}),\n'.format(_identifier(multiplexer.name), int(signal.mux_val))
                 elif signal != multiplexer:
                     scapy_decoder += u'        ' + signal_field_line(signal) + '\n'
 
@@ -80,10 +100,10 @@ def dump(db, f, **options):  # type: (canmatrix.CanMatrix, typing.IO, **typing.A
 
     for frame in db.frames:
         if frame.arbitration_id.extended:
-            scapy_decoder += "bind_layers(SignalHeader, " + frame.name + ", identifier  = " + hex(
+            scapy_decoder += "bind_layers(SignalHeader, " + _identifier(frame.name) + ", identifier  = " + hex(
                 frame.arbitration_id.id) + ", flags = \"extended\")\n"
         else:
-            scapy_decoder += "bind_layers(SignalHeader, " + frame.name + ", identifier  = " + hex(
+            scapy_decoder += "bind_layers(SignalHeader, " + _identifier(frame.name) + ", identifier  = " + hex(
                 frame.arbitration_id.id) + ")\n"
 
     f.write(scapy_decoder.encode("utf8"))
