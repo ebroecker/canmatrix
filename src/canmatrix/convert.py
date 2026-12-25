@@ -195,7 +195,7 @@ def convert(infile, out_file_name, **options):  # type: (str, str, **str) -> Non
                         if sig.get_startbit() + int(sig.size) > int(options['cutLongFrames'])*8
                     ]
                     for sig in delete_signal_list:
-                        frame.signals.remove(sig)
+                        frame.del_signal(sig)
                     frame.size = 0
                     frame.calc_dlc()
 
