@@ -443,12 +443,14 @@ def compare_signal(s1, s2, ignore=None):
                 "changed", "unit", s1, [
                     s1.unit, s2.unit]))
     if "comment" not in ignore:
-        if s1.comment is not None and s2.comment is not None and s1.comment != s2.comment:
-            if s1.comment.replace("\n", " ") != s2.comment.replace("\n", " "):
+        comment1 = s1.comment or ""
+        comment2 = s2.comment or ""
+        if comment1 != comment2:
+            if comment1.replace("\n", " ") != comment2.replace("\n", " "):
                 result.add_child(
                     CompareResult(
                         "changed", "comment", s1, [
-                            s1.comment, s2.comment]))
+                            comment1, comment2]))
             else:
                 result.add_child(
                     CompareResult(
