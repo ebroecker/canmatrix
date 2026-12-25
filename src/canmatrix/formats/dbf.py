@@ -163,14 +163,14 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
             else:
                 (bu, attrib, value) = line.split(',', 2)
                 db.ecu_by_name(bu).add_attribute(
-                    attrib.replace('"', ''), value[1:-1])
+                    attrib.replace('"', ''), value.strip('"'))
 
         elif mode == 'ParamNetVal':
             if line.startswith("[END_PARAM_NET_VAL]"):
                 mode = ''
             else:
                 (attrib, value) = line.split(',', 1)
-                db.add_attribute(attrib.replace('"', ''), value[1:-1])
+                db.add_attribute(attrib.replace('"', ''), value.strip('"'))
 
         elif mode == 'ParamSigVal':
             if line.startswith("[END_PARAM_SIG_VAL]"):
@@ -539,6 +539,12 @@ def dump(mydb, f, **options):
     out_str += "[END_PARAM_SIG]\n"
 
     out_str += "[START_PARAM_VAL]\n"
+    # network attributes:
+    out_str += "[START_PARAM_NET_VAL]\n"
+    for attrib, val in sorted(list(db.attributes.items())):
+        out_str += '"' + attrib + '","' + val + '"\n'
+    out_str += "[END_PARAM_NET_VAL]\n"
+
     # board unit attributes:
     out_str += "[START_PARAM_NODE_VAL]\n"
     for ecu in db.ecus:

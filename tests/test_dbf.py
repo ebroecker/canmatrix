@@ -72,6 +72,55 @@ def test_extended_frame_round_trip():
 
 
 
+def test_import_attribute_values_without_quotes():
+    dbf = io.BytesIO(textwrap.dedent(u'''\
+        [START_MSG] testFrame,291,8,1,1,S,testBU
+        [START_SIGNALS] sig,8,1,0,U,255,0,1,0,1,,,
+        [END_MSG]
+
+        [NODE] testBU
+
+        [START_PARAM]
+        [START_PARAM_NET]
+        "Baudrate",INT,500000,0,1000000
+        "DBName",STRING,
+        [END_PARAM_NET]
+        [START_PARAM_NODE]
+        "NetworkNode",INT,0,0,65535
+        [END_PARAM_NODE]
+        [END_PARAM]
+
+        [START_PARAM_VAL]
+        [START_PARAM_NET_VAL]
+        "Baudrate",250000
+        "DBName","Body"
+        [END_PARAM_NET_VAL]
+        [START_PARAM_NODE_VAL]
+        testBU,"NetworkNode",273
+        [END_PARAM_NODE_VAL]
+        [END_PARAM_VAL]
+        ''').encode("iso-8859-1"))
+    db = canmatrix.formats.load_flat(dbf, "dbf")
+
+    assert db.attributes == {"Baudrate": "250000", "DBName": "Body"}
+    assert db.ecu_by_name("testBU").attributes == {"NetworkNode": "273"}
+
+
+def test_network_attributes_round_trip():
+    db = CanMatrix()
+    db.add_frame(Frame("testFrame", arbitration_id=ArbitrationId(id=0x123), size=8))
+    db.add_global_defines("Baudrate", "INT 0 1000000")
+    db.add_attribute("Baudrate", "250000")
+    db.add_global_defines("Manufacturer", "STRING")
+    db.add_attribute("Manufacturer", "Example Company")
+
+    outdbf = io.BytesIO()
+    canmatrix.formats.dump(db, outdbf, "dbf")
+    db2 = canmatrix.formats.load_flat(io.BytesIO(outdbf.getvalue()), "dbf")
+
+    assert db2.attributes == {"Baudrate": "250000", "Manufacturer": "Example Company"}
+
+
 def test_import_define_defaults():
     dbf = io.BytesIO(textwrap.dedent(u'''\
         [PROTOCOL] CAN
