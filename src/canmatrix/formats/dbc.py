@@ -893,8 +893,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                     if temp:
                         db.add_attribute("Baudrate", f'{temp.group(1)}')
                 else:
-                    regexp = re.compile(
-                        r"^BA_ +\"([A-Za-z0-9\-_]+)\" +([\"\S\-\.]+) *; *")
+                    regexp = re.compile(r"^BA_ +\"([^\"]+)\" +([^ ].*);")
                     temp = regexp.match(decoded)
                     if temp:
                         db.add_attribute(temp.group(1), temp.group(2))
