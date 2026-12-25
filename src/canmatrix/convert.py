@@ -161,7 +161,7 @@ def convert(infile, out_file_name, **options):  # type: (str, str, **str) -> Non
                 if frame is not None:
                     frame.arbitration_id.id = int(new)
                 else:
-                    logger.error("frame with id {} not found", old)
+                    logger.error("frame with id %s not found", old)
 
         if 'setFrameFd' in options and options['setFrameFd'] is not None:
             fd_frame_list = options['setFrameFd'].split(',')

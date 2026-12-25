@@ -162,6 +162,10 @@ def test_change_frame_id(tmpdir, run):
         content = fd.read()
         assert b"BO_ 666" in content
 
+def test_change_frame_id_of_missing_frame(tmpdir, run):
+    result = run("--changeFrameId", "5:666", create_dbc(), "tmp2.dbc")
+    assert any("frame with id 5 not found" in line for line in result.errlines)
+
 def test_set_frame_fd(tmpdir, run):
     inputFile = create_dbc_with_special_char()
     deleted_result = run("--setFrameFd", "testFrame1", inputFile, "tmp2.dbc")

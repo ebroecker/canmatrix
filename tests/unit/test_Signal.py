@@ -34,6 +34,7 @@ from builtins import *
 from canmatrix._canmatrix import CanMatrix
 from canmatrix.Signal import Signal
 from canmatrix.Define import Define
+from canmatrix.exceptions import StartbitLowerZero
 
 @pytest.fixture
 def some_signal():
@@ -223,7 +224,7 @@ def test_signal_set_startbit_conversion():
 
 def test_signal_set_startbit_raise():
     signal = Signal(size=16, is_little_endian=False)
-    with pytest.raises(Exception):
+    with pytest.raises(StartbitLowerZero):
         signal.set_startbit(5, startLittle=True)  # lsb would be on -10
 
 
