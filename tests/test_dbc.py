@@ -822,7 +822,8 @@ def test_multiplexer_indicator_in_signal_line(indicator, is_multiplexer, multipl
     b'SIG_VALTYPE_ 100 s' + b':' * 40000,
     b'EV_ a: 0 [0|1] "" 0 1 x ' + b' ' * 100000 + b'x',
     b'EV_ a: 0 [0|1] ""' + b'" 1 1 x ' * 10000,
-])
+    # pytest writes the id to an environment variable, which is limited to 32767 characters on Windows
+], ids=lambda line: line[:24].decode())
 def test_long_lines_without_semicolon_are_parsed_fast(line):
     # lines without the closing ';' must not cause polynomial regex
     # backtracking while loading (see also #951)

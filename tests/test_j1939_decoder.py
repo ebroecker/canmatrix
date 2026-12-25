@@ -72,3 +72,33 @@ def test_j1939_decoder():
         (type, signals) = t.decode(ArbitrationId(id=arb_id, extended=True),
                                    bytearray.fromhex(asc_data), matrix)
         assert expected in type
+
+
+# SAE J1939-21: TP.CM_BAM announces 10 bytes in 2 packets, two TP.DT frames carry the bytes 1 to 10
+BAM_TRANSFER = [
+    (0x18ECFF00, [0x20, 10, 0, 2, 0xff, 0x00, 0xff, 0x00]),
+    (0x18EBFF00, [1, 1, 2, 3, 4, 5, 6, 7]),
+    (0x18EBFF00, [2, 8, 9, 10, 0xff, 0xff, 0xff, 0xff]),
+]
+
+
+def decode_bam_transfer(matrix):
+    decoder = canmatrix.j1939_decoder.j1939_decoder()
+    return [decoder.decode(ArbitrationId(id=can_id, extended=True), bytearray(data), matrix)
+            for can_id, data in BAM_TRANSFER]
+
+
+def test_j1939_decoder_decodes_bam_transfer():
+    frame = canmatrix.Frame("Long", size=10, arbitration_id=ArbitrationId(id=0x18FF0000, extended=True))
+    frame.add_signal(canmatrix.Signal("LastByte", start_bit=72, size=8, is_signed=False))
+    matrix = canmatrix.CanMatrix()
+    matrix.add_frame(frame)
+
+    _, first, (last_type, signals) = decode_bam_transfer(matrix)
+    assert first == ("BAM data     ", {})
+    assert last_type == "BAM last data"
+    assert signals["LastByte"].raw_value == 10
+
+
+def test_j1939_decoder_bam_transfer_without_matrix():
+    assert decode_bam_transfer(None)[-1] == ("BAM last data", {})

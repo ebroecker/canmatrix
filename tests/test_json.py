@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 
+import decimal
 import io
 import json
 import pytest
@@ -151,9 +152,9 @@ def test_import_native():
         ]
     }"""
     matrix = canmatrix.formats.loads_flat(json_input, "json", jsonExportAll=True)
-    assert matrix.frames[0].signals[0].min == -4.2
+    assert matrix.frames[0].signals[0].min == decimal.Decimal("-4.2")
     assert matrix.frames[0].signals[0].max == 42
-    assert matrix.frames[0].signals[0].factor == 0.123
+    assert matrix.frames[0].signals[0].factor == decimal.Decimal("0.123")
     assert matrix.frames[0].signals[0].offset == 1
 
 
