@@ -3,6 +3,7 @@ import io
 import os
 from decimal import Decimal
 from pathlib import Path
+import tempfile
 import textwrap
 
 import pytest
@@ -213,3 +214,17 @@ def test_excel_factor_roundtrip(tmp_path, extension, factor):
     for signal in frame.signals:
         decoded = frame.decode(b"\x05" * 8)[signal.name]
         assert decoded.phys_value == 5 * Decimal(factor) + signal.offset
+
+
+@pytest.mark.parametrize("export_type", ["kcd", "fibex"])
+@pytest.mark.parametrize("file_factory", [io.BytesIO, tempfile.TemporaryFile])
+def test_dump_to_file_object_without_name(export_type, file_factory):
+    matrix = canmatrix.CanMatrix()
+    matrix.add_frame(canmatrix.Frame("Msg", arbitration_id=0x123, size=8))
+    # kcd is exported as a cluster, fibex as a single matrix
+    data = {"": matrix} if export_type == "kcd" else matrix
+
+    with file_factory() as out:
+        canmatrix.formats.dump(data, out, export_type)
+        out.seek(0)
+        assert b"Msg" in out.read()

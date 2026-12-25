@@ -632,7 +632,8 @@ def dump(db, f, **options):
     cluster = lxml.etree.SubElement(clusters, ns_fx + "CLUSTER")
     cluster.set('ID', 'canCluster1')
     # add the file name as a suffix in the cluster name
-    cluster_name = f"cluster_{os.path.basename(f.name).split('.')[0]}"
+    file_name = getattr(f, "name", None)  # no name or a number for in-memory and temporary files
+    cluster_name = f"cluster_{os.path.basename(file_name).split('.')[0]}" if isinstance(file_name, str) else "cluster"
     # If DBName attribute is present, use it instead of the file based name
     if db_name :
         cluster_name = can_channel
