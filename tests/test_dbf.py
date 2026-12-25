@@ -1,4 +1,5 @@
 import canmatrix.formats.dbc
+import decimal
 import io
 import textwrap
 import pytest
@@ -276,3 +277,49 @@ def test_import_cycle_times(value, cycle_time):
 
     assert db.frames[0].cycle_time == cycle_time
     assert db.frames[0].signals[0].cycle_time == cycle_time
+
+
+def test_signal_min_max_round_trip_without_rounding():
+    db = CanMatrix()
+    frame = Frame("frame", arbitration_id=ArbitrationId(id=0x123), size=8)
+    frame.add_signal(Signal("big", start_bit=0, size=32, is_little_endian=True, is_signed=False,
+                            min=0, max=4294967295))
+    frame.add_signal(Signal("neg", start_bit=32, size=32, is_little_endian=True, is_signed=True,
+                            min=-2147483648, max=2147483647))
+    db.add_frame(frame)
+
+    outdbf = io.BytesIO()
+    canmatrix.formats.dump(db, outdbf, "dbf")
+    db2 = canmatrix.formats.load_flat(io.BytesIO(outdbf.getvalue()), "dbf")
+
+    big = db2.frames[0].signal_by_name("big")
+    neg = db2.frames[0].signal_by_name("neg")
+    assert (big.min, big.max) == (0, 4294967295)
+    assert (neg.min, neg.max) == (-2147483648, 2147483647)
+
+
+def _dbf_round_trip_min_max(factor, min_value, max_value, size=32):
+    db = CanMatrix()
+    frame = Frame("frame", arbitration_id=ArbitrationId(id=0x123), size=8)
+    frame.add_signal(Signal("sig", start_bit=0, size=size, is_little_endian=True, is_signed=False,
+                            factor=factor, min=min_value, max=max_value))
+    db.add_frame(frame)
+
+    outdbf = io.BytesIO()
+    canmatrix.formats.dump(db, outdbf, "dbf")
+    db2 = canmatrix.formats.load_flat(io.BytesIO(outdbf.getvalue()), "dbf")
+    sig = db2.frames[0].signal_by_name("sig")
+    return sig.min, sig.max
+
+
+@pytest.mark.parametrize("max_value", ["0.7", "0.3"])
+def test_signal_min_max_inexact_raw_division_round_trip(max_value):
+    # max / factor is not exact: 0.7 / 0.1 == 6.999999999999999
+    assert _dbf_round_trip_min_max(decimal.Decimal("0.1"), 0, decimal.Decimal(max_value)) == (0, decimal.Decimal(max_value))
+
+
+@pytest.mark.parametrize("max_value", [0.30000000000000004, 2.0 ** 64])
+def test_signal_min_max_needs_more_than_15_digits_round_trip(max_value):
+    # no tolerance when factor is 1, so '{:.15g}' (0.3, 1.84467440737096e+19) is not good enough
+    min_loaded, max_loaded = _dbf_round_trip_min_max(1, 0, max_value, size=64)
+    assert (min_loaded, float(max_loaded)) == (0, max_value)
