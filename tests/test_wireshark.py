@@ -67,3 +67,24 @@ def test_wireshark_get_coorect_bits_for_signal():
 
 
 
+
+def test_wireshark_names_cannot_inject_code():
+    import re
+
+    db = CanMatrix()
+    frame = Frame('frame=os.execute("id")--')
+    frame.add_signal(Signal('sig=os.execute("id")or(1)--', start_bit=0, size=8))
+    db.add_frame(frame)
+
+    outlua = io.BytesIO()
+    canmatrix.formats.dump(db, outlua, "wireshark")
+    lua = outlua.getvalue().decode("utf8")
+
+    assert 'os.execute("id")' not in lua
+    assert 'frame_os_execute__id____ = Proto("frame_os_execute__id____", "frame=os.execute(\\"id\\")--")' in lua
+    assert re.search(r'^frame_os_execute__id_____sig_os_execute__id__or_1___ = ProtoField\.int32\(', lua, re.M)
+    assert "my_frame_tree:add(frame_os_execute__id_____sig_os_execute__id__or_1___, " in lua
+
+
+def test_wireshark_string_literal_escapes_lua_specials():
+    assert canmatrix.formats.wireshark._string_literal('a"b\\c\nd') == '"a\\"b\\\\c\\010d"'
