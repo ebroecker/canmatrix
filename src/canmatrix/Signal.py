@@ -279,7 +279,7 @@ class Signal(object):
         if startLittle is True and self.is_little_endian is False:
             start_bit = start_bit + 1 - self.size
         if start_bit < 0:
-            raise StartbitLowerZero(
+            raise canmatrix.exceptions.StartbitLowerZero(
                 "wrong start_bit found Signal: %s Startbit: %d" % (self.name, start_bit)
             )
         self.start_bit = start_bit
