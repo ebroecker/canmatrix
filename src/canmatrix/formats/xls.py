@@ -522,6 +522,13 @@ def load(file, **options):
                 new_signal.add_comment(signal_comment)
                 function = sh.cell(row_num, index['function']).value
 
+        if signal_name in ("", "-"):
+            # frame without signals: new_signal is unset or belongs to the previous frame
+            for x in range(index['ECUstart'], index['ECUend']):
+                if 's' in sh.cell(row_num, x).value:
+                    new_frame.add_transmitter(sh.cell(0, x).value.strip())
+            continue
+
         value = str(sh.cell(row_num, index['Value']).value)
         value_name = sh.cell(row_num, index['ValueName']).value
 
