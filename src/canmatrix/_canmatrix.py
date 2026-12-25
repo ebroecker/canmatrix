@@ -270,13 +270,17 @@ class CanMatrix(object):
             del self.ecu_defines[element]
 
         defines_to_delete = set()
+        signals = list(self.signals)
+        for frame in self.frames:
+            signals += frame.signals
+            for pdu in frame.pdus:
+                signals += pdu.signals
         for signal_define in self.signal_defines:
-            for frame in self.frames:
-                for signal in frame.signals:
-                    if signal_define in signal.attributes:
-                        break
-                else:
-                    defines_to_delete.add(signal_define)
+            for signal in signals:
+                if signal_define in signal.attributes:
+                    break
+            else:
+                defines_to_delete.add(signal_define)
         for element in defines_to_delete:
             del self.signal_defines[element]
 
