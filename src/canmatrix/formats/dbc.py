@@ -773,7 +773,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 if temp:
                     my_temp_list = temp.group(1).split(' ')
                     for ele in my_temp_list:
-                        if len(ele.strip()) > 1:
+                        if ele.strip():
                             db.ecus.append(Ecu(ele))
 
             elif decoded.startswith("VAL_ "):
