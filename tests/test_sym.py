@@ -284,6 +284,33 @@ Var=Signal1 unsigned 0,16
     assert new_matrix.value_tables["Plants"] == {0: "Grass", 1: "Flower", 2: "Tree"}
 
 
+def test_export_keeps_different_value_tables_with_the_same_name():
+    tables = {
+        "Engine": {0: "Stopped", 1: "Running"},
+        "Gear": {0: "Neutral", 1: "Drive", 2: "Reverse"},
+        "Pump": {0: "Stopped", 1: "Running"},
+    }
+    matrix = CanMatrix()
+    matrix.add_value_table("State", {0: "Off", 1: "On"})
+    for number, (name, values) in enumerate(tables.items(), 1):
+        frame = Frame(name, arbitration_id=number, size=8)
+        frame.add_signal(Signal("State", size=2, is_signed=False, values=values))
+        matrix.add_frame(frame)
+
+    f_out = io.BytesIO()
+    canmatrix.formats.sym.dump(matrix, f_out)
+    new_matrix = canmatrix.formats.sym.load(io.BytesIO(f_out.getvalue()))
+
+    assert new_matrix.load_errors == []
+    assert {frame.name: frame.signals[0].values for frame in new_matrix.frames} == tables
+    # equal tables share one enum
+    assert new_matrix.value_tables == {
+        "State": {0: "Off", 1: "On"},
+        "State_2": tables["Engine"],
+        "State_3": tables["Gear"],
+    }
+
+
 
 def test_types_read():
     f = io.BytesIO('''\
