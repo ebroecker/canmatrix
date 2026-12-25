@@ -72,6 +72,55 @@ def test_extended_frame_round_trip():
 
 
 
+def test_import_attribute_values_without_quotes():
+    dbf = io.BytesIO(textwrap.dedent(u'''\
+        [START_MSG] testFrame,291,8,1,1,S,testBU
+        [START_SIGNALS] sig,8,1,0,U,255,0,1,0,1,,,
+        [END_MSG]
+
+        [NODE] testBU
+
+        [START_PARAM]
+        [START_PARAM_NET]
+        "Baudrate",INT,500000,0,1000000
+        "DBName",STRING,
+        [END_PARAM_NET]
+        [START_PARAM_NODE]
+        "NetworkNode",INT,0,0,65535
+        [END_PARAM_NODE]
+        [END_PARAM]
+
+        [START_PARAM_VAL]
+        [START_PARAM_NET_VAL]
+        "Baudrate",250000
+        "DBName","Body"
+        [END_PARAM_NET_VAL]
+        [START_PARAM_NODE_VAL]
+        testBU,"NetworkNode",273
+        [END_PARAM_NODE_VAL]
+        [END_PARAM_VAL]
+        ''').encode("iso-8859-1"))
+    db = canmatrix.formats.load_flat(dbf, "dbf")
+
+    assert db.attributes == {"Baudrate": "250000", "DBName": "Body"}
+    assert db.ecu_by_name("testBU").attributes == {"NetworkNode": "273"}
+
+
+def test_network_attributes_round_trip():
+    db = CanMatrix()
+    db.add_frame(Frame("testFrame", arbitration_id=ArbitrationId(id=0x123), size=8))
+    db.add_global_defines("Baudrate", "INT 0 1000000")
+    db.add_attribute("Baudrate", "250000")
+    db.add_global_defines("Manufacturer", "STRING")
+    db.add_attribute("Manufacturer", "Example Company")
+
+    outdbf = io.BytesIO()
+    canmatrix.formats.dump(db, outdbf, "dbf")
+    db2 = canmatrix.formats.load_flat(io.BytesIO(outdbf.getvalue()), "dbf")
+
+    assert db2.attributes == {"Baudrate": "250000", "Manufacturer": "Example Company"}
+
+
 def test_import_define_defaults():
     dbf = io.BytesIO(textwrap.dedent(u'''\
         [PROTOCOL] CAN
@@ -125,6 +174,60 @@ def test_define_defaults_round_trip():
     assert db2.frame_defines["GenMsgSendType"].definition == "INT 0 7"
     assert db2.frame_defines["GenMsgSendType"].defaultValue == "3"
     assert db2.frame_defines["GenMsgCycleTime"].definition == "INT 0 65535"
+
+
+@pytest.mark.parametrize("line", [
+    # BUSMASTER writes the default before the values
+    '"GenMsgSendType",ENUM,"Cyclic","NoMsgSendType","not available","Cyclic"',
+    # canmatrix <= 1.3.2 wrote the default after the values
+    '"GenMsgSendType",ENUM,,"NoMsgSendType","not available","Cyclic",Cyclic',
+    '"GenMsgSendType",ENUM,"NoMsgSendType","not available","Cyclic",Cyclic',
+])
+def test_import_enum_define(line):
+    dbf = io.BytesIO(textwrap.dedent(u'''\
+        [START_MSG] testFrame,291,8,1,1,S,testBU
+        [START_SIGNALS] sig,8,1,0,U,255,0,1,0,1,,,
+        [END_MSG]
+
+        [START_PARAM]
+        [START_PARAM_MSG]
+        {}
+        [END_PARAM_MSG]
+        [END_PARAM]
+
+        [START_PARAM_VAL]
+        [START_PARAM_MSG_VAL]
+        291,S,"GenMsgSendType","1"
+        [END_PARAM_MSG_VAL]
+        [END_PARAM_VAL]
+        ''').format(line).encode("iso-8859-1"))
+    db = canmatrix.formats.load_flat(dbf, "dbf")
+
+    assert db.frame_defines["GenMsgSendType"].values == ["NoMsgSendType", "not available", "Cyclic"]
+    assert db.frame_defines["GenMsgSendType"].defaultValue == "Cyclic"
+    assert db.frames[0].attributes["GenMsgSendType"] == "not available"
+
+
+@pytest.mark.parametrize("definition", [
+    'ENUM "NoMsgSendType","not available","Cyclic"',
+    'ENUM  "NoMsgSendType","not available","Cyclic"',
+])
+def test_enum_define_round_trip(definition):
+    db = CanMatrix()
+    frame = Frame("testFrame", arbitration_id=ArbitrationId(id=0x123), size=8)
+    frame.add_attribute("GenMsgSendType", "not available")
+    db.add_frame(frame)
+    db.add_frame_defines("GenMsgSendType", definition)
+    db.add_define_default("GenMsgSendType", "Cyclic")
+
+    outdbf = io.BytesIO()
+    canmatrix.formats.dump(db, outdbf, "dbf")
+    assert b'"GenMsgSendType",ENUM,"Cyclic","NoMsgSendType","not available","Cyclic"\n' in outdbf.getvalue()
+
+    db2 = canmatrix.formats.load_flat(io.BytesIO(outdbf.getvalue()), "dbf")
+    assert db2.frame_defines["GenMsgSendType"].values == ["NoMsgSendType", "not available", "Cyclic"]
+    assert db2.frame_defines["GenMsgSendType"].defaultValue == "Cyclic"
+    assert db2.frames[0].attributes["GenMsgSendType"] == "not available"
 
 
 def test_cycle_times_round_trip():
