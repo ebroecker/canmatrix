@@ -57,8 +57,14 @@ def decode_define(line):  # type: (str) -> typing.Tuple[str, str, str]
         my_def = value_type + ' ' + Min.strip() + ' ' + Max.strip()
         default = default.strip()
     elif value_type == "ENUM":
-        (enums, default) = value.rsplit(',', 1)
-        my_def = value_type + "  " + enums[1:]
+        enums = re.findall(r'"[^"]*"', value)
+        if value.endswith('"'):
+            # BUSMASTER writes the default before the values
+            default = enums.pop(0)
+        else:
+            # canmatrix <= 1.3.2 wrote the default last and without quotes
+            default = value.rsplit(',', 1)[1]
+        my_def = value_type + "  " + ','.join(enums)
     elif value_type == "STRING":
         my_def = value_type
         default = value
@@ -75,6 +81,9 @@ def encode_define(name, define):  # type: (str, Define) -> str
     if define.type in ("INT", "HEX", "FLOAT"):
         (min_val, max_val) = define.definition.split()[1:3]
         return '"%s",%s,%s,%s,%s\n' % (name, define.type, default_val, min_val, max_val)
+    if define.type == "ENUM":
+        values = ','.join('"%s"' % value for value in define.values)
+        return '"%s",ENUM,"%s",%s\n' % (name, define.defaultValue or "", values)
     return '"' + name + '",' + define.definition.replace(' ', ',') + ',' + default_val + '\n'
 
 
@@ -154,14 +163,14 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
             else:
                 (bu, attrib, value) = line.split(',', 2)
                 db.ecu_by_name(bu).add_attribute(
-                    attrib.replace('"', ''), value[1:-1])
+                    attrib.replace('"', ''), value.strip('"'))
 
         elif mode == 'ParamNetVal':
             if line.startswith("[END_PARAM_NET_VAL]"):
                 mode = ''
             else:
                 (attrib, value) = line.split(',', 1)
-                db.add_attribute(attrib.replace('"', ''), value[1:-1])
+                db.add_attribute(attrib.replace('"', ''), value.strip('"'))
 
         elif mode == 'ParamSigVal':
             if line.startswith("[END_PARAM_SIG_VAL]"):
@@ -530,6 +539,12 @@ def dump(mydb, f, **options):
     out_str += "[END_PARAM_SIG]\n"
 
     out_str += "[START_PARAM_VAL]\n"
+    # network attributes:
+    out_str += "[START_PARAM_NET_VAL]\n"
+    for attrib, val in sorted(list(db.attributes.items())):
+        out_str += '"' + attrib + '","' + val + '"\n'
+    out_str += "[END_PARAM_NET_VAL]\n"
+
     # board unit attributes:
     out_str += "[START_PARAM_NODE_VAL]\n"
     for ecu in db.ecus:

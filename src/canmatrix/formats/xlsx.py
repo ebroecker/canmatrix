@@ -24,6 +24,7 @@
 # xls-files are the can-matrix-definitions displayed in Excel
 
 import logging
+import re
 import typing
 from builtins import *
 
@@ -328,7 +329,7 @@ def dump(db, filename, **options):
                 write_excel_line(worksheet, row, front_col, frontRow, signal_style)
 
                 if float(sig.min) != 0 or float(sig.max) != 1.0:
-                    back_row.insert(0, str("%g..%g" % (sig.min, sig.max)))  # type: ignore
+                    back_row.insert(0, canmatrix.formats.xls_common.get_range(sig))
                 else:
                     back_row.insert(0, "")
                 back_row.insert(0, "")
@@ -353,6 +354,24 @@ def dump(db, filename, **options):
     worksheet.freeze_panes = worksheet['B2']
     # save file
     workbook.save(filename=filename)
+
+
+def parse_value_table(value):
+    # type: (str) -> typing.Dict[int, str]
+    """Parse a value table that dump() wrote into a single cell, one "value: name" per line."""
+    value_table = {}  # type: typing.Dict[int, str]
+    number = None  # type: typing.Optional[int]
+    for line in value.split("\n"):
+        match = re.match(r"(-?\d+): (.*)", line)
+        if match:
+            number = int(match.group(1))
+            value_table[number] = match.group(2)
+        elif number is not None:
+            # name with a line break
+            value_table[number] += "\n" + line
+        else:
+            return {}
+    return value_table
 
 
 def load(file, **options):
@@ -503,6 +522,11 @@ def load(file, **options):
         value = get_if_possible(row, 'Value')
         if value is not None:
             value = str(value)
+            value_table = parse_value_table(value)
+            if value_table:
+                for number, name in value_table.items():
+                    new_signal.add_values(number, name)
+                value = None
         value_name = get_if_possible(row, 'Name / Phys. Range')
 
         if value_name == 0 or value_name is None:

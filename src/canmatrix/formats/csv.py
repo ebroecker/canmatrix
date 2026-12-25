@@ -194,9 +194,9 @@ def dump(db, file_object, delimiter=',', **options):
                     col = write_ecu_matrix(ecu_name_list, sig, frame, signal_row, col)
 
                     if float(sig.min) != 0 or float(sig.max) != 1.0:
-                        back.insert(0, str("%g..%g" % (sig.min, sig.max)))  # type: ignore
+                        back.insert(0, canmatrix.formats.xls_common.get_range(sig))
                     elif float(sig.min) == 0 and float(sig.max) == 1.0:
-                        back.insert(0, str("%g..%g" % (sig.min, sig.max)))  # type: ignore
+                        back.insert(0, canmatrix.formats.xls_common.get_range(sig))
                     else:
                         back.insert(0, "")
                     '''
@@ -231,9 +231,9 @@ def dump(db, file_object, delimiter=',', **options):
                 col = write_ecu_matrix(ecu_name_list, sig, frame, signal_row, col)
 
                 if float(sig.min) != 0 or float(sig.max) != 1.0:
-                    back.insert(0, str("%g..%g" % (sig.min, sig.max)))  # type: ignore
+                    back.insert(0, canmatrix.formats.xls_common.get_range(sig))
                 elif float(sig.min) == 0 and float(sig.max) == 1.0:
-                    back.insert(0, str("%g..%g" % (sig.min, sig.max)))  # type: ignore
+                    back.insert(0, canmatrix.formats.xls_common.get_range(sig))
                 else:
                     back.insert(0, "")
                 '''

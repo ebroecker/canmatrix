@@ -19,6 +19,7 @@
 # OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
 # DAMAGE.
 
+import decimal
 import re
 import typing
 from builtins import *
@@ -65,6 +66,22 @@ def get_byte_base(options, option_name):
     if isinstance(byte_base, bool) or not isinstance(byte_base, int) or byte_base not in (0, 1):
         raise ValueError("{} must be the integer 0 or 1".format(option_name))
     return byte_base
+
+
+def _format_number(number):
+    # type: (typing.Any) -> str
+    # Keep the compact spelling of "%g" whenever it represents the value exactly.
+    factory = decimal.Decimal if isinstance(number, (int, decimal.Decimal)) else float
+    number = factory(number)
+    compact = "%g" % number
+    if factory(compact) == number:
+        return compact
+    return str(number)
+
+
+def get_range(sig):
+    # type: (canmatrix.Signal) -> str
+    return _format_number(sig.min) + ".." + _format_number(sig.max)
 
 
 def get_signal(db, frame, sig, motorola_bit_format, byte_base=1):
@@ -126,7 +143,7 @@ def get_signal(db, frame, sig, motorola_bit_format, byte_base=1):
     if sig.unit.strip():
         # factor not 1.0 ?
         if float(sig.factor) != 1:
-            back_array.append("%g" % float(sig.factor) + "  " + sig.unit)
+            back_array.append(_format_number(sig.factor) + "  " + sig.unit)
         # factor == 1.0
         else:
             back_array.append(sig.unit)
@@ -134,7 +151,7 @@ def get_signal(db, frame, sig, motorola_bit_format, byte_base=1):
     else:
         # factor not 1.0 ?
         if float(sig.factor) != 1:
-            back_array.append("%g -" % float(sig.factor))
+            back_array.append(_format_number(sig.factor) + " -")
         # factor == 1.0
         else:
             back_array.append("")

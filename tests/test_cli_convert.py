@@ -316,6 +316,30 @@ def test_delete_zero_signals(tmpdir, run):
         content = fd.read()
         assert 'zeroSignal' not in content
 
+@pytest.mark.parametrize("option, removed", [
+    (["--deleteSignal", "lastSignal"], "lastSignal"),
+    (["--cutLongFrames", "1"], "lastSignal"),
+    (["--deleteZeroSignals"], "zeroSignal"),
+])
+def test_removed_signal_is_removed_from_signal_group(testdir, run, option, removed):
+    names = ["firstSignal", "zeroSignal", "lastSignal"]
+    frame = Frame("testFrame", arbitration_id=arbitration_id_converter(0x123), size=8)
+    frame.add_signal(Signal("firstSignal", start_bit=0, size=8))
+    frame.add_signal(Signal("zeroSignal", start_bit=8, size=0))
+    frame.add_signal(Signal("lastSignal", start_bit=8, size=8))
+    frame.add_signal_group("testGroup", 1, names)
+    db = CanMatrix()
+    db.add_frame(frame)
+    canmatrix.formats.dumpp({"": db}, "in.dbc")
+
+    result = run(*(option + ["in.dbc", "out.dbc"]))
+
+    assert result.ret == 0
+    frame = canmatrix.formats.loadp_flat("out.dbc").frame_by_name("testFrame")
+    names.remove(removed)
+    assert [signal.name for signal in frame.signals] == names
+    assert [signal.name for signal in frame.signal_group_by_name("testGroup")] == names
+
 def test_delete_signal_attributes(tmpdir, run):
     inputFile = create_dbc()
     result = run("--deleteSignalAttributes", "mySignalAttribute", inputFile, "tmp2.dbc")

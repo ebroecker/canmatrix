@@ -306,6 +306,17 @@ class Frame(object):
         self.signals.append(signal)
         return self.signals[len(self.signals) - 1]
 
+    def del_signal(self, signal):
+        # type: (Signal) -> None
+        """
+        Delete Signal from Frame and from all of its signal groups.
+
+        :param Signal signal: Signal to be deleted.
+        """
+        self.signals.remove(signal)
+        for signal_group in self.signalGroups:
+            signal_group.del_signal(signal)
+
     def add_transmitter(self, transmitter):
         # type: (str) -> None
         """Add transmitter ECU Name to Frame.
@@ -473,7 +484,7 @@ class Frame(object):
             if bit_signals == [] and startBit == -1:
                 startBit = index
             if (index == (len(bitfield)-1) or bit_signals != []) and startBit != -1:
-                if index == (len(bitfield)-1):
+                if index == (len(bitfield)-1) and bit_signals == []:
                     index = len(bitfield)
                 self.add_signal(Signal("_Dummy_%s_%d" % (self.name, sigCount), size=index - startBit, start_bit=startBit, is_little_endian = False))
                 startBit = -1
@@ -562,6 +573,8 @@ class Frame(object):
                     break
             else:
                 raise MissingMuxSignal
+            if isinstance(muxVal, str):
+                muxVal = muxSignal.phys2raw(muxVal)
             # create list of signals which belong to muxgroup
             encodeSignals = [muxSignal.name]
             for signal in self.signals:

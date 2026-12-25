@@ -4,6 +4,7 @@ import tempfile
 
 import pytest
 
+import canmatrix.compare
 import canmatrix.formats
 from canmatrix.utils import arbitration_id_converter
 from canmatrix._canmatrix import CanMatrix
@@ -108,4 +109,12 @@ def test_comments(tmpdir, run):
     assert len(reference.errlines) + len(reference.outlines) < len(result.errlines) + len(result.outlines)
     assert "comment:" not in "".join(reference.outlines)
     assert "comment:" in "".join(result.outlines)
+    assert "my Signal Comment" in "".join(result.outlines)
+
+
+@pytest.mark.parametrize("old, new", [(None, "new"), ("old", None)])
+def test_added_and_removed_signal_comment(old, new):
+    result = canmatrix.compare.compare_signal(Signal("s", comment=old), Signal("s", comment=new))
+    changes = [child.changes for child in result.children if child.type == "comment"]
+    assert changes == [[old or "", new or ""]]
 

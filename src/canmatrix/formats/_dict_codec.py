@@ -35,6 +35,12 @@ from canmatrix.Frame import Frame
 from canmatrix.Signal import Signal
 
 
+def _exact(value):
+    # type: (typing.Any) -> typing.Any
+    """Convert a float to its shortest text, so that 0.1 does not become Decimal('0.1000000000000000055...')."""
+    return str(value) if isinstance(value, float) else value
+
+
 def _start_bit(signal, motorola_bit_format):
     # type: (Signal, str) -> int
     if not signal.is_little_endian:
@@ -273,15 +279,15 @@ def from_dict(data, **_options):
                     is_signed=is_signed,
                     is_float=is_float,
                     is_ascii=is_ascii,
-                    factor=signal.get("factor", 1),
-                    offset=signal.get("offset", 0)
+                    factor=_exact(signal.get("factor", 1)),
+                    offset=_exact(signal.get("offset", 0))
                 )
 
                 if signal.get("min") is not None:
-                    new_signal.min = new_signal.float_factory(signal["min"])
+                    new_signal.min = new_signal.float_factory(_exact(signal["min"]))
 
                 if signal.get("max") is not None:
-                    new_signal.max = new_signal.float_factory(signal["max"])
+                    new_signal.max = new_signal.float_factory(_exact(signal["max"]))
 
                 if signal.get("unit", False):
                     new_signal.unit = signal["unit"]
@@ -306,7 +312,7 @@ def from_dict(data, **_options):
                     new_signal.comments = signal["comments"]
 
                 if "initial_value" in signal:
-                    new_signal.initial_value = decimal.Decimal(signal["initial_value"])
+                    new_signal.initial_value = decimal.Decimal(_exact(signal["initial_value"]))
 
                 if signal.get("receivers", False):
                     for ecu in signal["receivers"]:
