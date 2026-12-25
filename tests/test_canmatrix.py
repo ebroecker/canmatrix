@@ -9,6 +9,7 @@ from canmatrix.Signal import Signal
 from canmatrix.Frame import Frame
 from canmatrix.ArbitrationId import ArbitrationId
 from canmatrix.Ecu import Ecu
+from canmatrix.Pdu import Pdu
 
 @pytest.fixture
 def empty_frame():
@@ -192,6 +193,26 @@ def test_canmatrix_del_obsolete_ecus(empty_matrix):
     empty_matrix.delete_obsolete_ecus()
     assert "Ecu1" not in [ecu.name for ecu in empty_matrix.ecus]
     assert "Ecu2" in [ecu.name for ecu in empty_matrix.ecus]
+
+
+def test_canmatrix_del_obsolete_signal_defines(empty_matrix):
+    for define in ["InFirst", "InLast", "InPdu", "InFreeSignal", "Unused"]:
+        empty_matrix.add_signal_defines(define, "INT 0 10")
+    first = Frame(name="first")
+    first.add_signal(Signal("signal1", attributes={"InFirst": "1"}))
+    container = Frame(name="container")
+    pdu = Pdu(name="pdu")
+    pdu.add_signal(Signal("signal2", attributes={"InPdu": "1"}))
+    container.add_pdu(pdu)
+    last = Frame(name="last")
+    last.add_signal(Signal("signal3", attributes={"InLast": "1"}))
+    for frame in [first, container, last]:
+        empty_matrix.add_frame(frame)
+    empty_matrix.add_signal(Signal("signal4", attributes={"InFreeSignal": "1"}))
+
+    empty_matrix.delete_obsolete_defines()
+
+    assert set(empty_matrix.signal_defines) == {"InFirst", "InLast", "InPdu", "InFreeSignal"}
 
 
 def test_canmatrix_rename_frame_by_name(empty_matrix):
