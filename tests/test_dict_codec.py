@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 
 import io
+from decimal import Decimal
 
 import pytest
 yaml = pytest.importorskip("yaml")
@@ -103,6 +104,26 @@ def test_zero_max_round_trip(export_type):
     # a max of 0 is falsy and must not be replaced by the computed raw range maximum
     assert new_signal.min == -500
     assert new_signal.max == 0
+
+
+@pytest.mark.parametrize("export_type, options", [
+    ("json", {"jsonExportAll": True, "jsonNativeTypes": True}),
+    ("yaml", {"yamlExportAll": True}),
+])
+def test_native_numbers_round_trip(export_type, options):
+    matrix = CanMatrix()
+    frame = Frame(name="test_frame", arbitration_id=ArbitrationId(0x123), size=8)
+    frame.add_signal(Signal(name="voltage", start_bit=0, size=16, is_signed=False,
+                            factor="0.1", offset="-0.3", min="0.7", max="20.3", initial_value="1.1"))
+    matrix.add_frame(frame)
+    out_file = io.BytesIO()
+    canmatrix.formats.dump(matrix, out_file, export_type, **options)
+    new_signal = canmatrix.formats.loads_flat(out_file.getvalue(), export_type).frames[0].signal_by_name("voltage")
+    assert new_signal.factor == Decimal("0.1")
+    assert new_signal.offset == Decimal("-0.3")
+    assert new_signal.min == Decimal("0.7")
+    assert new_signal.max == Decimal("20.3")
+    assert new_signal.initial_value == Decimal("1.1")
 
 
 @pytest.mark.parametrize("export_type", ["json", "yaml"])
