@@ -2,6 +2,8 @@
 
 
 
+import pytest
+
 from canmatrix._canmatrix import CanMatrix
 from canmatrix.Signal import Signal
 from canmatrix.Frame import Frame
@@ -117,3 +119,29 @@ def test_copy_frame_default_attributes():
     canmatrix.copy.copy_frame(frame1.arbitration_id, source, target2)
     assert target2.frames[0].attribute("some_attribute", target2) == "source_frame_default"
     assert target2.frames[0].signals[0].attribute("some_signal_attribute", target2) == "source_sig_default"
+
+
+@pytest.mark.parametrize("copy_function", ["frame", "signal"])
+def test_copy_keeps_signal_define_default_of_target(copy_function):
+    def matrix(default, frame_id, signal_name):
+        db = CanMatrix()
+        db.add_signal_defines("attr", "INT 0 100")
+        db.add_define_default("attr", default)
+        frame = Frame(signal_name + "Frame", arbitration_id=frame_id)
+        frame.add_signal(Signal(signal_name, size=8))
+        db.add_frame(frame)
+        return db
+
+    source = matrix("5", 2, "New")
+    target = matrix("1", 1, "Old")
+    old_signal = target.frames[0].signals[0]
+
+    if copy_function == "frame":
+        canmatrix.copy.copy_frame(source.frames[0].arbitration_id, source, target)
+        new_signal = target.frames[1].signals[0]
+    else:
+        canmatrix.copy.copy_signal("New", source, target)
+        new_signal = target.signals[0]
+
+    assert old_signal.attribute("attr", target) == "1"
+    assert new_signal.attribute("attr", target) == "5"
