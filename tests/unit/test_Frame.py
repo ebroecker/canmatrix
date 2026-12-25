@@ -361,6 +361,17 @@ def test_frame_add_signal_group_wrong_signal(empty_frame):
     assert empty_frame.signalGroups[0].signals == [signal_a]
 
 
+def test_frame_del_signal(empty_frame):
+    signal_a = Signal(name="A")
+    signal_b = Signal(name="B")
+    empty_frame.signals = [signal_a, signal_b]
+    empty_frame.add_signal_group("AB", 1, ["A", "B"])
+    empty_frame.add_signal_group("A", 2, ["A"])
+    empty_frame.del_signal(signal_a)
+    assert empty_frame.signals == [signal_b]
+    assert [group.signals for group in empty_frame.signalGroups] == [[signal_b], []]
+
+
 def test_frame_find_signal_group(empty_frame):
     empty_frame.add_signal_group("G1", 1, [])
     assert empty_frame.signal_group_by_name("G1") is not None

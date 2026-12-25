@@ -493,7 +493,7 @@ class CanMatrix(object):
         for frame in self.frames:
             for signal in frame.signals:
                 if 0 == signal.size:
-                    frame.signals.remove(signal)
+                    frame.del_signal(signal)
 
     def del_signal_attributes(self, unwanted_attributes):  # type: (typing.Sequence[str]) -> None
         """Delete Signal attributes from all Signals of all Frames.
@@ -657,12 +657,12 @@ class CanMatrix(object):
         if isinstance(signal, Signal.Signal):
             for frame in self.frames:
                 if signal in frame.signals:
-                    frame.signals.remove(signal)
+                    frame.del_signal(signal)
         else:
             for frame in self.frames:
                 signal_list = frame.glob_signals(signal)
                 for sig in signal_list:
-                    frame.signals.remove(sig)
+                    frame.del_signal(sig)
 
     def add_signal_receiver(self, globFrame, globSignal, ecu):  # type: (str, str, str) -> None
         """Add Receiver to all Frames and Signals by glob pattern.
