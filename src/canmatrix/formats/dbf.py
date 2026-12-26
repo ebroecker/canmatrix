@@ -108,6 +108,15 @@ def decode_cycle_time(value):
         return 0
 
 
+def set_initial_value(signal, start_value):
+    # type: (Signal, typing.Any) -> None
+    try:
+        signal.initial_value = signal.float_factory(start_value) * signal.factor + signal.offset
+    except (ArithmeticError, TypeError, ValueError):
+        # the attribute can be missing, empty or no number
+        pass
+
+
 def _format_number(number, rel_tol=0):  # type: (float, float) -> str
     # shortest spelling that reads back as number (within rel_tol), e.g. 4294967295 and not 4.29497e+09;
     # '{:.17g}' always round-trips a float
@@ -355,10 +364,13 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
             # receiver is only given in the signals, so do propagate the receiver to the frame:
             frame.update_receiver()
     db.enum_attribs_to_values()
+    start_value_define = db.signal_defines.get("GenSigStartValue")
+    default_start_value = start_value_define.defaultValue if start_value_define is not None else None
     for frame in db.frames:
         frame.cycle_time = decode_cycle_time(frame.attributes.get("GenMsgCycleTime", 0))
         for signal in frame.signals:
             signal.cycle_time = decode_cycle_time(signal.attributes.get("GenSigCycleTime", 0))
+            set_initial_value(signal, signal.attributes.get("GenSigStartValue", default_start_value))
     free_signals_dummy_frame = db.frame_by_name("VECTOR__INDEPENDENT_SIG_MSG")
     if free_signals_dummy_frame is not None and free_signals_dummy_frame.arbitration_id == 0x40000000:
         db.signals = free_signals_dummy_frame.signals
@@ -398,8 +410,11 @@ def dump(mydb, f, **options):
     if len(cycle_times_of_all_singals) > 0 and max(cycle_times_of_all_singals) > 0:
         db.add_signal_defines("GenSigCycleTime", 'INT 0 65535')
 
-    initial_values_of_all_singals = [x.initial_value for y in db.frames for x in y.signals]
-    if len(initial_values_of_all_singals) > 0 and (max(initial_values_of_all_singals) > 0 or min(initial_values_of_all_singals)) < 0:
+    for frame in db.frames:
+        for signal in frame.signals:
+            if signal.factor == 0:
+                signal.factor = 1
+    if any(x.phys2raw(None) != 0 for y in db.frames for x in y.signals):
         db.add_signal_defines("GenSigStartValue", 'FLOAT 0 100000000000')
 
     for frame in db.frames:
@@ -408,6 +423,8 @@ def dump(mydb, f, **options):
         for signal in frame.signals:
             if signal.cycle_time != 0:
                 signal.add_attribute("GenSigCycleTime", signal.cycle_time)
+            if signal.phys2raw(None) != 0 and not db.signal_defines["GenSigStartValue"].defaultValue:
+                signal.add_attribute("GenSigStartValue", signal.phys2raw(None))
 
     # Frames
     for frame in db.frames:
@@ -448,8 +465,6 @@ def dump(mydb, f, **options):
                 else:
                     sign = 'F'
 
-            if signal.factor == 0:
-                signal.factor = 1
             # max / factor is rarely exact (0.7 / 0.1 == 6.999999999999999): a few ulp (~2e-16 each) of slack
             rel_tol = 0 if signal.factor == 1 else 1e-15
 
