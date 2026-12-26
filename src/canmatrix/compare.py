@@ -336,6 +336,11 @@ def compare_frame(f1, f2, ignore=None):
                     "extended-Flag: %d" %
                     f1.arbitration_id.extended, "extended-Flag: %d" %
                     f2.arbitration_id.extended]))
+    if f1.is_fd != f2.is_fd:
+        result.add_child(
+            CompareResult(
+                "changed", "FRAME", f1, [
+                    "fd-Flag: %d" % f1.is_fd, "fd-Flag: %d" % f2.is_fd]))
     if "comment" not in ignore:
         if f2.comment is None:
             f2.add_comment("")
@@ -434,6 +439,11 @@ def compare_signal(s1, s2, ignore=None):
                     " %d" %
                     s1.is_signed, " %d" %
                     s2.is_signed]))
+    if s1.is_float != s2.is_float:
+        result.add_child(
+            CompareResult(
+                "changed", "float", s1, [
+                    " %d" % s1.is_float, " %d" % s2.is_float]))
     if s1.multiplex != s2.multiplex:
         result.add_child(CompareResult("changed", "multiplex", s1, [
             str(s1.multiplex), str(s2.multiplex)]))

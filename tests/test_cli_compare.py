@@ -84,6 +84,22 @@ def test_frames(tmpdir, run):
     for line in result.outlines:
         assert line.startswith("Frames")
 
+def test_float_and_fd_flags(tmp_path, run):
+    one = tmp_path / "one.dbc"
+    two = tmp_path / "two.dbc"
+    for path, is_fd, is_float in ((one, False, False), (two, True, True)):
+        db = canmatrix.CanMatrix()
+        frame = canmatrix.Frame("frame", arbitration_id=canmatrix.ArbitrationId(1), size=8, is_fd=is_fd)
+        frame.add_signal(canmatrix.Signal("signal", size=32, is_float=is_float, min=0, max=1))
+        db.add_frame(frame)
+        canmatrix.formats.dumpp({"": db}, str(path))
+
+    output = run(str(one), str(two)).stdout.str()
+
+    assert "fd-Flag: 0" in output
+    assert "float changed" in output
+
+
 def test_attributes(tmpdir, run):
     (inputFile1, inputFile2) = create_dbc()
 
