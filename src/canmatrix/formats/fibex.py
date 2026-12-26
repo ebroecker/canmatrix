@@ -394,11 +394,11 @@ class Fe:
                     result_list = [self._id_cache[a] for a in start_points]
                 elif token == "<<":
                     id_list = [a.attrib["ID"] for a in result_list]
-                    result_list = [b for a in id_list for b in self._id_rev_cache[a]]
+                    result_list = [b for a in id_list for b in self._id_rev_cache.get(a, [])]
                     result_list = [a for a in result_list if self.get_referencable_parent(a) is not None and self.get_referencable_parent(a).tag.endswith(value)]
                 elif token == "<<!":
                     id_list = [a.attrib["ID"] for a in result_list]
-                    result_list = [b for a in id_list for b in self._id_rev_cache[a]]
+                    result_list = [b for a in id_list for b in self._id_rev_cache.get(a, [])]
                 elif token == ">>":
                     start_points = [c.attrib["ID-REF"] for a in result_list for c in a.findall(".//" + self.ns + value)]
                     result_list = [self._id_cache[a] for a in start_points]
