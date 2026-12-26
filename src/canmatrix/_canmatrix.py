@@ -635,6 +635,7 @@ class CanMatrix(object):
         """
         old_name = signal_or_name.name if isinstance(signal_or_name, Signal.Signal) else signal_or_name
         for frame in self.frames:
+            names_before = [signal.name for signal in frame.signals]
             if old_name[-1] == '*':
                 old_prefix_len = len(old_name) - 1
                 for signal in frame.signals:
@@ -649,6 +650,11 @@ class CanMatrix(object):
                 signal_found = frame.signal_by_name(old_name)
                 if signal_found:
                     signal_found.name = new_name
+            # extended multiplexing refers to the multiplexor by its name
+            renamed = {old: signal.name for old, signal in zip(names_before, frame.signals) if old != signal.name}
+            for signal in frame.signals:
+                if signal.muxer_for_signal in renamed:
+                    signal.muxer_for_signal = renamed[signal.muxer_for_signal]
 
     def del_signal(self, signal):  # type: (typing.Union[Signal, str]) -> None
         """Delete Signal from Matrix and all Frames.

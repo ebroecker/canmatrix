@@ -215,6 +215,19 @@ def test_canmatrix_del_obsolete_signal_defines(empty_matrix):
     assert set(empty_matrix.signal_defines) == {"InFirst", "InLast", "InPdu", "InFreeSignal"}
 
 
+@pytest.mark.parametrize("old, new, expected", [("mid", "sub", "sub"), ("mi*", "su", "sud"), ("*id", "ux", "mux")])
+def test_canmatrix_rename_signal_updates_multiplexor_references(empty_matrix, old, new, expected):
+    frame = Frame("frame")
+    frame.add_signal(Signal("mid", multiplex="Multiplexor"))
+    frame.add_signal(Signal("leaf", multiplex=2, muxer_for_signal="mid"))
+    empty_matrix.add_frame(frame)
+
+    empty_matrix.rename_signal(old, new)
+
+    assert frame.signals[0].name == expected
+    assert frame.signals[1].muxer_for_signal == expected
+
+
 def test_canmatrix_rename_frame_by_name(empty_matrix):
     f = Frame(name="F1")
     empty_matrix.add_frame(f)
