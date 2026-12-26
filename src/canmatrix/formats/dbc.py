@@ -64,6 +64,14 @@ def format_float(f):  # type: (typing.Any) -> str
     return s.upper()
 
 
+def escape_quotes(text):  # type: (str) -> str
+    return text.replace('"', '\\"')
+
+
+def unescape_quotes(text):  # type: (str) -> str
+    return text.replace('\\"', '"')
+
+
 def check_define(define):  # type: (canmatrix.Define) -> None
     # check if define is compatible with dbc. else replace by STRING
     if define.type not in ["ENUM", "STRING", "INT", "HEX", "FLOAT"]:
@@ -81,7 +89,7 @@ def create_define(data_type, define, define_type, defaults):
 
     if data_type not in defaults and define.defaultValue is not None:
         if define.type == "ENUM" or define.type == "STRING":
-            defaults[data_type] = '"' + define.defaultValue + '"'
+            defaults[data_type] = '"' + escape_quotes(define.defaultValue) + '"'
         else:
             defaults[data_type] = define.defaultValue
     return define_string
@@ -90,7 +98,7 @@ def create_define(data_type, define, define_type, defaults):
 def create_attribute_string(attribute, attribute_class, name, value, is_string):
     # type: (str, str, str, typing.Any, bool) -> str
     if is_string:
-        value = '"' + value + '"'
+        value = '"' + escape_quotes(value) + '"'
     elif value is None:
         value = '""'
 
@@ -320,7 +328,7 @@ def dump(in_db, f, **options):
 
             if signal.unit is None:
                 signal.unit = ""
-            signal_line += signal.unit
+            signal_line += escape_quotes(signal.unit)
             signal_line += '" '
 
             if len(signal.receivers) == 0:
@@ -602,7 +610,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                         offset=temp.group(7),
                         min=temp.group(8),
                         max=temp.group(9),
-                        unit=temp_raw.group(10).decode(dbc_import_encoding),
+                        unit=unescape_quotes(temp_raw.group(10).decode(dbc_import_encoding)),
                         receivers=receiver,
                         **extras
                     )
@@ -650,7 +658,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                         offset=temp.group(8),
                         min=temp.group(9),
                         max=temp.group(10),
-                        unit=temp_raw.group(11).decode(dbc_import_encoding),
+                        unit=unescape_quotes(temp_raw.group(11).decode(dbc_import_encoding)),
                         receivers=receiver,
                         multiplex=multiplex,
                         **extras
@@ -930,7 +938,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 temp_raw = regexp_raw.match(l)
                 if temp:
                     db.add_define_default(temp.group(1),
-                                          temp_raw.group(2).decode(dbc_import_encoding))
+                                          unescape_quotes(temp_raw.group(2).decode(dbc_import_encoding)))
             elif decoded.startswith("SG_MUL_VAL_ "):
                 pattern = r"^SG_MUL_VAL_ +([0-9]+) +([\S\-]+) +([\S\-]+) +((?:[^ ].*)?);"
                 regexp = re.compile(pattern)
@@ -1013,23 +1021,23 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
     for define in db.global_defines:
         if db.global_defines[define].type == "STRING":
             if define in db.attributes:
-                db.attributes[define] = db.attributes[define][1:-1]
+                db.attributes[define] = unescape_quotes(db.attributes[define][1:-1])
     for define in db.ecu_defines:
         if db.ecu_defines[define].type == "STRING":
             for ecu in db.ecus:
                 if define in ecu.attributes:
-                    ecu.attributes[define] = ecu.attributes[define][1:-1]
+                    ecu.attributes[define] = unescape_quotes(ecu.attributes[define][1:-1])
     for define in db.frame_defines:
         if db.frame_defines[define].type == "STRING":
             for frame in db.frames:
                 if define in frame.attributes:
-                    frame.attributes[define] = frame.attributes[define][1:-1]
+                    frame.attributes[define] = unescape_quotes(frame.attributes[define][1:-1])
     for define in db.signal_defines:
         if db.signal_defines[define].type == "STRING":
             for frame in db.frames:
                 for signal in frame.signals:
                     if define in signal.attributes:
-                        signal.attributes[define] = signal.attributes[define][1:-1]
+                        signal.attributes[define] = unescape_quotes(signal.attributes[define][1:-1])
 
     db.enum_attribs_to_values()
     for frame in db.frames:

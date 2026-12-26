@@ -228,6 +228,40 @@ def test_long_envvar_name_imports():
     assert name_found is True
 
 
+def test_quotes_in_unit_and_attributes():
+    matrix = canmatrix.CanMatrix()
+    matrix.add_ecu(canmatrix.Ecu("someEcu"))
+    frame = canmatrix.Frame("someFrame", arbitration_id=1, size=8, transmitters=["someEcu"])
+    frame.add_signal(canmatrix.Signal("Diameter", size=8, is_signed=False, unit='"', receivers=["someEcu"]))
+    matrix.add_frame(frame)
+    matrix.add_global_defines("Note", "STRING")
+    matrix.add_ecu_defines("Part", "STRING")
+    matrix.add_frame_defines("Text", "STRING")
+    matrix.add_signal_defines("Info", "STRING")
+    matrix.add_define_default("Info", 'no "info"')
+    matrix.add_attribute("Note", 'the "new" matrix')
+    matrix.ecus[0].add_attribute("Part", '3" display')
+    frame.add_attribute("Text", 'called "some"')
+    frame.signals[0].add_attribute("Info", 'size in "')
+
+    outdbc = io.BytesIO()
+    canmatrix.formats.dump(matrix, outdbc, "dbc")
+
+    text = outdbc.getvalue().decode("utf8")
+    assert r'[0|255] "\"" someEcu' in text
+    assert r'BA_DEF_DEF_ "Info" "no \"info\"";' in text
+    assert r'BA_ "Part" BU_ someEcu "3\" display";' in text
+    outdbc.seek(0)
+    loaded = canmatrix.formats.dbc.load(outdbc)
+    signal = loaded.frames[0].signals[0]
+    assert signal.unit == '"'
+    assert loaded.signal_defines["Info"].defaultValue == 'no "info"'
+    assert loaded.attributes["Note"] == 'the "new" matrix'
+    assert loaded.ecus[0].attributes["Part"] == '3" display'
+    assert loaded.frames[0].attributes["Text"] == 'called "some"'
+    assert signal.attributes["Info"] == 'size in "'
+
+
 def test_enum_with_comma():
     dbc = io.BytesIO(textwrap.dedent(u'''\
     BA_DEF_ "example0" ENUM "Val1",",";
