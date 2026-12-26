@@ -45,6 +45,20 @@ def test_min_max():
     assert matrix["New_CanCluster"].frames[0].signals[0].is_signed is False
 
 
+def test_header_id_of_contained_pdu_is_unsigned():
+    path = os.path.join(os.path.dirname(__file__), "files", "arxml", "ARXMLContainerTest.arxml")
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    header_id = "<HEADER-ID-SHORT-HEADER>{}</HEADER-ID-SHORT-HEADER>"
+    text = text.replace(header_id.format(15), header_id.format(0xABCDEF), 1)
+    frame = canmatrix.formats.loads(text.encode("utf-8"), "arxml")["New_CanCluster"].frames[0]
+
+    decoded = frame.decode(bytes([0xAB, 0xCD, 0xEF, 4, 1, 2, 3, 4]) + bytes(8))
+
+    assert decoded["Header_ID"][0].raw_value == 0xABCDEF
+    assert decoded["pdus"][0]["PDU_Contained_1"]["PDU_Contained_1_Signal1"].raw_value == 1
+
+
 def test_min_max_from_data_constr():
     """min/max must be read from INTERNAL-CONSTRS inside DATA-CONSTR-RULE,
     factor/offset are applied afterwards (#797)."""
