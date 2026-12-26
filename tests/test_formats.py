@@ -294,3 +294,54 @@ def test_fibex_load_without_sender_and_receiver():
 
     assert loaded.frames[0].transmitters == []
     assert loaded.frames[0].signals[0].receivers == []
+
+
+def _multiplexed_fibex(is_little_endian):
+    db = canmatrix.CanMatrix()
+    frame = canmatrix.Frame("Msg", arbitration_id=canmatrix.ArbitrationId(0x123), size=8)
+    for name, start_bit, size, multiplex in [
+            ("Mux", 0, 8, "Multiplexor"), ("Page0", 8, 16, 0), ("Page1a", 8, 8, 1), ("Page1b", 16, 8, 1),
+            ("Static", 24, 8, None)]:
+        frame.add_signal(canmatrix.Signal(name, start_bit=start_bit, size=size, is_signed=False,
+                                          is_little_endian=is_little_endian, multiplex=multiplex))
+    db.add_frame(frame)
+    out = io.BytesIO()
+    canmatrix.formats.dump(db, out, "fibex")
+    return frame, out.getvalue()
+
+
+def _layout(frame):
+    return sorted((sig.name, sig.start_bit, sig.size, sig.is_little_endian, sig.multiplex) for sig in frame.signals)
+
+
+@pytest.mark.parametrize("is_little_endian", [True, False])
+def test_fibex_load_multiplexed_frame(is_little_endian):
+    pytest.importorskip("lxml")
+    frame, exported = _multiplexed_fibex(is_little_endian)
+
+    loaded = canmatrix.formats.loads_flat(exported, "fibex").frames[0]
+
+    assert _layout(loaded) == _layout(frame)
+    for data, names in [(b"\x00\x01\x02\x03", {"Mux", "Page0", "Static"}),
+                        (b"\x01\x01\x02\x03", {"Mux", "Page1a", "Page1b", "Static"})]:
+        decoded = {name: value.raw_value for name, value in loaded.decode(data + bytes(4)).items()}
+        assert set(decoded) == names
+        assert decoded == {name: value.raw_value for name, value in frame.decode(data + bytes(4)).items()}
+
+
+def test_fibex_load_multiplexed_frame_with_positions_in_segment():
+    """Other tools count the positions of multiplexed signals from the start of their segment."""
+    lxml_etree = pytest.importorskip("lxml.etree")
+    frame, exported = _multiplexed_fibex(True)
+    root = lxml_etree.fromstring(exported)
+    ns = {"fx": root.nsmap["fx"]}
+    for pdu_name, segment_position in [("PDU_Msg_DYNPART_0", 8), ("PDU_Msg_DYNPART_1", 8),
+                                       ("PDU_Msg_STATIC_PART_PDU", 24)]:
+        positions = root.xpath("//fx:PDU[@ID='{}']//fx:BIT-POSITION".format(pdu_name), namespaces=ns)
+        assert positions
+        for position in positions:
+            position.text = str(int(position.text) - segment_position)
+
+    loaded = canmatrix.formats.loads_flat(lxml_etree.tostring(root), "fibex").frames[0]
+
+    assert _layout(loaded) == _layout(frame)
