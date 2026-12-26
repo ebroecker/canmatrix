@@ -85,6 +85,8 @@ def copy_ecu_with_frames(ecu_or_glob, source_db, target_db, rx=True, tx=True, di
     else:
         ecu_list = source_db.glob_ecus(ecu_or_glob)
 
+    previous_ecus = [ecu.name for ecu in target_db.ecus]
+
     for ecu in ecu_list:
         logger.info("Copying ECU " + ecu.name)
         copy_ecu(ecu, source_db, target_db)
@@ -106,18 +108,29 @@ def copy_ecu_with_frames(ecu_or_glob, source_db, target_db, rx=True, tx=True, di
     target_db.update_ecu_list()
 
     if direct_ecu_only:
-        # delete ecu-names if not direct in communication to ecu
-        ecus_to_delete = []
-        for ecu in target_db.ecus:
-            if ecu not in ecu_list:  # ecu is not a wanted ecu
-                found = False
-                for frame in target_db.frames:
-                    if ecu.name in frame.transmitters:
-                        found = True  # ecu is a sender of a received frame
-                if not found:
-                    ecus_to_delete.append(ecu)
-        for ecu in ecus_to_delete:
-            target_db.del_ecu(ecu)
+        delete_indirect_ecus(target_db, previous_ecus + [ecu.name for ecu in ecu_list])
+
+
+def delete_indirect_ecus(target_db, wanted_ecus):
+    # type: (CanMatrix.CanMatrix, typing.Sequence[str]) -> None
+    """
+    Delete ECUs which are neither wanted nor transmitter of a frame.
+
+    :param target_db: CAN matrix
+    :param wanted_ecus: names of the ECUs to keep
+    """
+    # delete ecu-names if not direct in communication to ecu
+    ecus_to_delete = []
+    for ecu in target_db.ecus:
+        if ecu.name not in wanted_ecus:  # ecu is not a wanted ecu
+            found = False
+            for frame in target_db.frames:
+                if ecu.name in frame.transmitters:
+                    found = True  # ecu is a sender of a received frame
+            if not found:
+                ecus_to_delete.append(ecu)
+    for ecu in ecus_to_delete:
+        target_db.del_ecu(ecu)
 
 def copy_signal(signal_glob, source_db, target_db):
     # type: (str, CanMatrix.CanMatrix, CanMatrix.CanMatrix) -> None

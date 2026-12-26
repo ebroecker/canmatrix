@@ -86,11 +86,16 @@ def convert(infile, out_file_name, **options):  # type: (str, str, **str) -> Non
         if options.get('ecus', False):
             ecu_list = options['ecus'].split(',')
             db = CanMatrix()
+            wanted_ecus = []  # type: typing.List[str]
             for ecu in ecu_list:
                 direction = None
                 if ":" in ecu:
                     ecu, direction = ecu.split(":")
-                canmatrix.copy.copy_ecu_with_frames(ecu, dbs[name], db, rx=(direction != "tx"), tx=(direction != "rx"))
+                wanted_ecus += [wanted.name for wanted in dbs[name].glob_ecus(ecu)]
+                canmatrix.copy.copy_ecu_with_frames(
+                    ecu, dbs[name], db, rx=(direction != "tx"), tx=(direction != "rx"), direct_ecu_only=False)
+            # only after all ECUs are copied, a later one must keep its place as receiver
+            canmatrix.copy.delete_indirect_ecus(db, wanted_ecus)
         if options.get('frames', False):
             frame_list = options['frames'].split(',')
             db = CanMatrix() if db is None else db
