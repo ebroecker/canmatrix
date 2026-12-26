@@ -246,6 +246,26 @@ def test_dump_to_file_object_without_name(export_type, file_factory):
         assert b"Msg" in out.read()
 
 
+def test_fibex_ids_are_unique_and_referenced():
+    lxml_etree = pytest.importorskip("lxml.etree")
+    db = canmatrix.CanMatrix()
+    for name in ("Tx", "Rx1", "Rx2"):
+        db.add_ecu(canmatrix.Ecu(name))
+    frame = canmatrix.Frame("Msg", arbitration_id=canmatrix.ArbitrationId(0x123), size=8,
+                            transmitters=["Tx", "Rx1"], receivers=["Rx1", "Rx2"], cycle_time=20)
+    frame.add_signal(canmatrix.Signal("Sig", start_bit=0, size=8, receivers=["Rx1", "Rx2"]))
+    db.add_frame(frame)
+
+    out = io.BytesIO()
+    canmatrix.formats.dump(db, out, "fibex")
+
+    root = lxml_etree.fromstring(out.getvalue())
+    ids = root.xpath("//@ID")
+    assert len(ids) == len(set(ids))
+    assert set(root.xpath("//@ID-REF")) <= set(ids)
+    assert canmatrix.formats.loads_flat(out.getvalue(), "fibex").frames[0].cycle_time == 20
+
+
 @pytest.mark.parametrize("extended", [False, True])
 def test_fibex_marks_extended_frame_id(extended):
     pytest.importorskip("lxml")
