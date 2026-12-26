@@ -554,9 +554,8 @@ def load(file, **options):
         if ".." in test:
             (mini, maxi) = test.strip().split("..", 2)
             try:
-                new_signal.offset = new_signal.float_factory(mini)
-                new_signal.min = new_signal.float_factory(mini)
-                new_signal.max = new_signal.float_factory(maxi)
+                canmatrix.formats.xls_common.set_range(
+                    new_signal, new_signal.float_factory(mini), new_signal.float_factory(maxi), column_heads)
             except ValueError:
                 new_signal.offset = 0
                 new_signal.min = None
