@@ -84,6 +84,29 @@ def get_range(sig):
     return _format_number(sig.min) + ".." + _format_number(sig.max)
 
 
+def set_range(signal, mini, maxi, additional_columns):
+    # type: (canmatrix.Signal, typing.Any, typing.Any, typing.Iterable[str]) -> None
+    """Set min and max, and the offset or sign if they follow from the range.
+
+    Attributes with an additional column, such as signal.offset, are not changed."""
+    if "signal.min" not in additional_columns:
+        signal.min = mini
+    if "signal.max" not in additional_columns:
+        signal.max = maxi
+    if "signal.offset" in additional_columns or "signal.is_signed" in additional_columns:
+        return
+
+    # the ranges for offset 0 that use all bits of the signal
+    half = 2 ** (signal.size - 1)
+    signed_range = sorted((signal.factor * -half, signal.factor * (half - 1)))
+    unsigned_range = sorted((signal.factor * 0, signal.factor * (2 * half - 1)))
+    if [mini, maxi] == signed_range:
+        signal.is_signed = True
+    elif maxi - mini == unsigned_range[1] - unsigned_range[0] or mini < unsigned_range[0]:
+        # the full range moved by the offset, or a minimum that needs an offset
+        signal.offset = mini - unsigned_range[0]
+
+
 def get_signal(db, frame, sig, motorola_bit_format, byte_base=1):
     # type: (canmatrix.CanMatrix, canmatrix.Frame, canmatrix.Signal, str, int) -> typing.Tuple[typing.List, typing.List]
     front_array = []  # type: typing.List[typing.Union[str, float]]
