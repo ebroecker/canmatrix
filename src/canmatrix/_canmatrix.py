@@ -491,7 +491,7 @@ class CanMatrix(object):
     def delete_zero_signals(self):  # type: () -> None
         """Delete all signals with zero bit width from all Frames."""
         for frame in self.frames:
-            for signal in frame.signals:
+            for signal in list(frame.signals):
                 if 0 == signal.size:
                     frame.del_signal(signal)
 

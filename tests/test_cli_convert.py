@@ -354,6 +354,20 @@ def test_delete_zero_signals(tmpdir, run):
         content = fd.read()
         assert 'zeroSignal' not in content
 
+def test_delete_adjacent_zero_signals(testdir, run):
+    frame = Frame("testFrame", arbitration_id=arbitration_id_converter(0x123), size=8)
+    for name, size in [("firstSignal", 8), ("zeroA", 0), ("zeroB", 0), ("zeroC", 0), ("lastSignal", 8)]:
+        frame.add_signal(Signal(name, start_bit=8, size=size))
+    db = CanMatrix()
+    db.add_frame(frame)
+    canmatrix.formats.dumpp({"": db}, "in.dbc")
+
+    result = run("--deleteZeroSignals", "in.dbc", "out.dbc")
+
+    assert result.ret == 0
+    frame = canmatrix.formats.loadp_flat("out.dbc").frame_by_name("testFrame")
+    assert [signal.name for signal in frame.signals] == ["firstSignal", "lastSignal"]
+
 @pytest.mark.parametrize("option, removed", [
     (["--deleteSignal", "lastSignal"], "lastSignal"),
     (["--cutLongFrames", "1"], "lastSignal"),
