@@ -244,6 +244,21 @@ def test_dump_to_file_object_without_name(export_type, file_factory):
         canmatrix.formats.dump(data, out, export_type)
         out.seek(0)
         assert b"Msg" in out.read()
+
+
+@pytest.mark.parametrize("extended", [False, True])
+def test_fibex_marks_extended_frame_id(extended):
+    pytest.importorskip("lxml")
+    matrix = canmatrix.CanMatrix()
+    matrix.add_frame(canmatrix.Frame("Msg", arbitration_id=canmatrix.ArbitrationId(0x12, extended), size=8))
+
+    data = io.BytesIO()
+    canmatrix.formats.dump(matrix, data, "fibex")
+
+    # the attribute the FIBEX reader takes the id format from
+    assert (b'EXTENDED-ADDRESSING="true"' in data.getvalue()) is extended
+
+
 @pytest.mark.parametrize("export_type", ["arxml", "kcd"])
 def test_dump_single_matrix_to_cluster_format(export_type, tmp_path):
     """A single CanMatrix gives the same file as a cluster holding only it."""
