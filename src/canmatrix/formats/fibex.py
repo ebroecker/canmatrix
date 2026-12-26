@@ -225,7 +225,7 @@ def create_frame_triggering(parent, frame, prefix=""):
 def create_pdu_triggering(parent, pdu, gen_msg_type_def, msg_nr_of_repetition_def, msg_delay_time_def, msg_cycle_time_def, prefix=""):
     """Helper function to create a PDU triggering element with timings."""
     pdu_triggering = create_sub_element_fx(parent, "PDU-TRIGGERING")
-    pdu_triggering.set("ID", f"{prefix}PDU_{pdu.name}")
+    pdu_triggering.set("ID", f"{prefix}PT_{pdu.name}")
     
     # Timings
     pdu_timings = create_sub_element_fx(pdu_triggering, "TIMINGS")
@@ -268,10 +268,10 @@ def create_output_port(parent, frame, ecu_name, prefix=""):
     # PDU references
     included_pdus = create_sub_element_fx(output_port, "INCLUDED-PDUS")
     included_pdu = create_sub_element_fx(included_pdus, "INCLUDED-PDU")
-    included_pdu.set('ID', f'{prefix.lower()}output_included_pdu_{frame.name}')
+    included_pdu.set('ID', f'{prefix.lower()}output_included_pdu_{ecu_name}_{frame.name}')
     
     pdu_triggering_ref = create_sub_element_fx(included_pdu, "PDU-TRIGGERING-REF")
-    pdu_triggering_ref.set("ID-REF", f"{prefix}PDU_{frame.name}")
+    pdu_triggering_ref.set("ID-REF", f"{prefix}PT_{frame.name}")
     
     return output_port
 
@@ -561,7 +561,7 @@ def load(f, **_options):
                         if len(cyclic_timing_element) > 0:
                             time_value_string = cyclic_timing_element[0].text
                             if time_value_string.startswith("PT") and time_value_string.endswith("S"):
-                                frame.cycle_time = decimal.Decimal(time_value_string[2:-1])*1000
+                                frame.cycle_time = int(decimal.Decimal(time_value_string[2:-1]) * 1000)
                 frame.transmitters = [fe.sn(a) for a in sending_ecus]
                 for ecu_element in sending_ecus:
                     ecu_name = fe.sn(ecu_element)
@@ -729,16 +729,17 @@ def dump(db, f, **options):
         inputs = create_sub_element_fx(connector, "INPUTS")
         for frame in db.frames:
             if bu.name in frame.receivers:
+                prefix = "S" if (frame.attribute("SC_Message") or "").lower() == "yes" else ""
                 input_port = create_sub_element_fx(inputs, "INPUT-PORT")
                 input_port.set('ID', 'Input_Port_' + bu.name +'_'+ frame.name)
                 frame_triggering_ref = create_sub_element_fx(input_port, "FRAME-TRIGGERING-REF")
-                frame_triggering_ref.set("ID-REF", "FT_" + frame.name)
+                frame_triggering_ref.set("ID-REF", f"{prefix}FT_{frame.name}")
                 # Reference to PDUs
                 included_pdus = create_sub_element_fx(input_port, "INCLUDED-PDUS")
                 included_pdu = create_sub_element_fx(included_pdus, "INCLUDED-PDU")
-                included_pdu.set('ID', 'input_included_pdu_' + frame.name)
+                included_pdu.set('ID', f'input_included_pdu_{bu.name}_{frame.name}')
                 pdu_triggering_ref = create_sub_element_fx(included_pdu, "PDU-TRIGGERING-REF")
-                pdu_triggering_ref.set("ID-REF", "PDU_" + frame.name)
+                pdu_triggering_ref.set("ID-REF", f"{prefix}PT_{frame.name}")
                 
         outputs = create_sub_element_fx(connector, "OUTPUTS")
         for frame in db.frames:
@@ -931,7 +932,7 @@ def dump(db, f, **options):
                 signal_id = create_signal_id(frame, signal)
                 if bu.name in signal.receivers:
                     input_port = create_sub_element_fx(input_ports, "INPUT-PORT")
-                    input_port.set("ID", "INP_" + signal_id)
+                    input_port.set("ID", f"INP_{bu.name}_{signal_id}")
                     desc = lxml.etree.SubElement(input_port, ns_ho + "DESC")
                     desc.text = signal.comment
                     create_signal_ref(input_port, signal_id)
@@ -942,10 +943,10 @@ def dump(db, f, **options):
                 for signal in frame.signals:
                     signal_id = create_signal_id(frame, signal)
                     output_port = create_sub_element_fx(output_ports, "OUTPUT-PORT")
-                    output_port.set("ID", "OUTP_" + signal_id)
+                    output_port.set("ID", f"OUTP_{bu.name}_{signal_id}")
                     desc = lxml.etree.SubElement(output_port, ns_ho + "DESC")
                     desc.text = "signalcomment"
-                    create_signal_ref(output_port, frame.name + "_" + signal_id)
+                    create_signal_ref(output_port, signal_id)
 
     #
     # SIGNALS
