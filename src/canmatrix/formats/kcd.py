@@ -179,11 +179,11 @@ def dump(dbs, f, **_options):
             # in-memory files have no name, temporary files have a number as name
             file_name = getattr(f, "name", None)
             if isinstance(file_name, (str, bytes)):
-                (path, ext) = os.path.splitext(file_name)
-                name = path
+                # dumpp() makes the name a part of file names, so leave the folder out
+                name = os.path.splitext(os.path.basename(os.fsdecode(file_name)))[0]
 
-        if name:
-            bus.set("name", name)
+        # the attribute is required
+        bus.set("name", name or "Bus")
 
         for frame in db.frames:
             message = lxml.etree.Element(
