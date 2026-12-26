@@ -423,6 +423,8 @@ class Fe:
 def get_signals_for_pdu(fe, pdu, overall_startbit = 0):
     signals = []
     ecus = []
+    for multiplexer in fe.selector(pdu, "/MULTIPLEXER"):
+        signals, ecus = get_signals_for_multiplexer(fe, multiplexer, overall_startbit)
     for signal_instance in fe.selector(pdu, "//SIGNAL-INSTANCE"):
         byte_order_element = fe.selector(signal_instance, "/IS-HIGH-LOW-BYTE-ORDER")
         if byte_order_element[0].text == "false":
@@ -494,6 +496,42 @@ def get_signals_for_pdu(fe, pdu, overall_startbit = 0):
         sig.add_comment(fe.get_desc_or_longname(signal))
         signals.append(sig)
     return signals, ecus
+
+
+def get_signals_for_multiplexer(fe, multiplexer, overall_startbit):
+    switch = fe.selector(multiplexer, "/SWITCH")[0]
+    mux_signal = Signal(
+        name=fe.sn(switch),
+        size=int(fe.selector(switch, "!BIT-LENGTH")[0].text),
+        is_little_endian=fe.selector(switch, "/IS-HIGH-LOW-BYTE-ORDER")[0].text == "false",
+        is_signed=False,
+        multiplex="Multiplexor")
+    switch_position = int(fe.selector(switch, "/BIT-POSITION")[0].text, 0)
+    mux_signal.set_startbit(switch_position + overall_startbit, bitNumbering=1)
+    signals = [mux_signal]
+    ecus = []
+
+    for part in fe.selector(multiplexer, "/DYNAMIC-PART") + fe.selector(multiplexer, "//STATIC-PART"):
+        part_startbit = overall_startbit + get_multiplexer_part_offset(fe, part)
+        for pdu_instance in fe.selector(part, "//SWITCHED-PDU-INSTANCE") + fe.selector(part, "/STATIC-PDU-INSTANCE"):
+            pdu_signals, pdu_ecus = get_signals_for_pdu(
+                fe, fe.selector(pdu_instance, ">PDU-REF")[0], part_startbit)
+            for switch_code in fe.selector(pdu_instance, "/SWITCH-CODE"):
+                for signal in pdu_signals:
+                    signal.multiplex = signal.multiplex_setter(int(switch_code.text, 0))
+            signals += pdu_signals
+            ecus += pdu_ecus
+    return signals, ecus
+
+
+def get_multiplexer_part_offset(fe, part):
+    # type: (Fe, _Element) -> int
+    """Signals of a part are placed in the whole PDU, or in the segment if one would start before it."""
+    segments = [int(a.text, 0) for a in fe.selector(part, "//SEGMENT-POSITION/BIT-POSITION")]
+    positions = [int(a.text, 0) for a in fe.selector(part, ">>PDU-REF//SIGNAL-INSTANCE/BIT-POSITION")]
+    if segments and positions and min(positions) // 8 < min(segments) // 8:
+        return min(segments)
+    return 0
 
 
 def load(f, **_options):
@@ -804,7 +842,7 @@ def dump(db, f, **options):
             mux_switch = create_sub_element_fx(mux, "SWITCH")
             mux_switch.set("ID", "PDU_" + frame.name + "_SWITCH")
             create_sub_element_ho(mux_switch, "SHORT-NAME", signals_switch[0].name)
-            create_sub_element_fx(mux_switch, "BIT-POSITION", str(signals_switch[0].start_bit))
+            create_sub_element_fx(mux_switch, "BIT-POSITION", str(signals_switch[0].get_startbit(bit_numbering=1)))
             create_sub_element_fx(mux_switch, "IS-HIGH-LOW-BYTE-ORDER",
                                   "false" if signals_switch[0].is_little_endian else "true")
             create_sub_element_ho(mux_switch, "BIT-LENGTH", str(signals_switch[0].size))
