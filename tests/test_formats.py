@@ -281,6 +281,48 @@ def test_dump_single_matrix_to_cluster_format(export_type, tmp_path):
     assert b"signal" in single
 
 
+def test_fibex_float_and_range_roundtrip():
+    pytest.importorskip("lxml")
+    db = canmatrix.CanMatrix()
+    frame = canmatrix.Frame("Msg", arbitration_id=canmatrix.ArbitrationId(0x123), size=16)
+    frame.add_signal(canmatrix.Signal("Single", start_bit=0, size=32, is_float=True, min=-1.5, max=2.5))
+    frame.add_signal(canmatrix.Signal("Double", start_bit=32, size=64, is_float=True, min=-10, max=10))
+    frame.add_signal(canmatrix.Signal("Scaled", start_bit=96, size=16, is_signed=False, factor="0.1", max=100))
+    frame.add_signal(canmatrix.Signal("Inverted", start_bit=112, size=8, is_signed=False, factor=-1, offset=5))
+    db.add_frame(frame)
+
+    out = io.BytesIO()
+    canmatrix.formats.dump(db, out, "fibex")
+    loaded = canmatrix.formats.loads_flat(out.getvalue(), "fibex").frames[0]
+
+    assert [(sig.name, sig.is_float, sig.is_signed, sig.min, sig.max) for sig in loaded.signals] == [
+        ("Single", True, True, Decimal("-1.5"), Decimal("2.5")),
+        ("Double", True, True, -10, 10),
+        ("Scaled", False, False, 0, 100),
+        ("Inverted", False, False, -250, 5),
+    ]
+    data = frame.encode({"Single": 1.5, "Double": -2.5, "Scaled": 500, "Inverted": 5})
+    assert {name: value.raw_value for name, value in loaded.decode(data).items()} == {
+        "Single": 1.5, "Double": -2.5, "Scaled": 500, "Inverted": 5}
+
+
+def test_fibex_missing_range_is_computed():
+    lxml_etree = pytest.importorskip("lxml.etree")
+    db = canmatrix.CanMatrix()
+    frame = canmatrix.Frame("Msg", arbitration_id=canmatrix.ArbitrationId(0x123), size=8)
+    frame.add_signal(canmatrix.Signal("Sig", start_bit=0, size=8, is_signed=False, factor="0.5", offset=-10, max=20))
+    db.add_frame(frame)
+    out = io.BytesIO()
+    canmatrix.formats.dump(db, out, "fibex")
+    root = lxml_etree.fromstring(out.getvalue())
+    for element in root.findall(".//{http://www.asam.net/xml}PHYS-CONSTRS"):
+        element.getparent().remove(element)
+
+    signal = canmatrix.formats.loads_flat(lxml_etree.tostring(root), "fibex").frames[0].signals[0]
+
+    assert (signal.min, signal.max) == (-10, Decimal("117.5"))
+
+
 def test_fibex_load_without_sender_and_receiver():
     pytest.importorskip("lxml")
     db = canmatrix.CanMatrix()
