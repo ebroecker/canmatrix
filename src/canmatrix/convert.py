@@ -38,6 +38,14 @@ logger = logging.getLogger(__name__)
 sys.path.append('..')  # todo remove?
 
 
+def _parse_frame_id(value):  # type: (str) -> ArbitrationId
+    """Parse a decimal frame id. Ids over 11 bits are extended, the flag in bit 31 (as in dbc files) is optional."""
+    frame_id = int(value)
+    if frame_id >= ArbitrationId.compound_extended_mask:
+        return ArbitrationId(frame_id - ArbitrationId.compound_extended_mask, extended=True)
+    return ArbitrationId(frame_id, extended=frame_id > ArbitrationId.standard_id_mask)
+
+
 def convert_pdu_container_to_multiplexed(frame):  # type: (canmatrix.Frame) -> canmatrix.Frame
     new_frame = copy.deepcopy(frame)
     if not frame.is_pdu_container:
@@ -157,9 +165,12 @@ def convert(infile, out_file_name, **options):  # type: (str, str, **str) -> Non
             change_tuples = options['changeFrameId'].split(',')
             for renameTuple in change_tuples:
                 old, new = renameTuple.split(':')
-                frame = db.frame_by_id(ArbitrationId(int(old)))
+                frame = db.frame_by_id(_parse_frame_id(old))
                 if frame is not None:
-                    frame.arbitration_id.id = int(new)
+                    new_id = _parse_frame_id(new)
+                    frame.arbitration_id.id = new_id.id
+                    if new_id.extended:
+                        frame.arbitration_id.extended = True
                 else:
                     logger.error("frame with id %s not found", old)
 
