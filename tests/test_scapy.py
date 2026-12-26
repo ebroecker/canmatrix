@@ -28,6 +28,22 @@ def test_scapy_muliplexed_frame():
     assert "myMuxer == 1" in outscapy.getvalue().decode("utf8")
 
 
+def test_scapy_skips_floats_with_64_bits(caplog):
+    db = CanMatrix()
+    db.add_frame(Frame("Position", size=8))
+    db.frames[0].add_signal(Signal("Latitude", size=64, is_float=True))
+    db.add_frame(Frame("Engine", size=8))
+    db.frames[1].add_signal(Signal("Temperature", size=32, is_float=True))
+
+    outscapy = io.BytesIO()
+    canmatrix.formats.dump(db, outscapy, "scapy")
+
+    generated = outscapy.getvalue().decode("utf8")
+    assert "Latitude" not in generated
+    assert 'SignalField("Temperature", default=0, start=0, size=32' in generated
+    assert "Position.Latitude is not exported" in caplog.text
+
+
 def test_scapy_signal_exists():
     db = CanMatrix()
 
