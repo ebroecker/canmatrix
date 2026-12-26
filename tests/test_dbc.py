@@ -871,3 +871,18 @@ def test_define_default_and_baudrate_ignore_spaces_before_semicolon():
 
     assert matrix.frame_defines["GenMsgCycleTime"].defaultValue == "100"
     assert matrix.attributes["Baudrate"] == "500000"
+
+
+def test_ecu_with_one_letter_name_keeps_comment_and_attribute():
+    dbc = io.BytesIO(textwrap.dedent(u'''\
+    BU_: A GW
+    CM_ BU_ A "engine controller";
+    BA_DEF_ BU_ "NodeAddress" INT 0 255;
+    BA_ "NodeAddress" BU_ A 7;
+    ''').encode('utf-8'))
+
+    matrix = canmatrix.formats.dbc.load(dbc, dbcImportEncoding="utf8")
+
+    assert [ecu.name for ecu in matrix.ecus] == ["A", "GW"]
+    assert matrix.ecu_by_name("A").comment == "engine controller"
+    assert matrix.ecu_by_name("A").attribute("NodeAddress") == "7"
