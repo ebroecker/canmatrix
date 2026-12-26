@@ -78,3 +78,48 @@ def test_xls_only_frame_without_signals(tmp_path):
     db.add_frame(canmatrix.Frame("Empty", arbitration_id=0x200, size=8))
     canmatrix.formats.dumpp({"": db}, str(tmp_path / "out.xls"))
     assert [f.name for f in canmatrix.formats.loadp(str(tmp_path / "out.xls"))[""].frames] == ["Empty"]
+
+
+@pytest.mark.parametrize("extension", ["xls", "xlsx"])
+@pytest.mark.parametrize("factor", ["1", "0.5", "-2"])
+@pytest.mark.parametrize("unit", ["", "-", "km/h"])
+def test_excel_keeps_unit(tmp_path, extension, factor, unit):
+    db = canmatrix.CanMatrix()
+    frame = canmatrix.Frame("Frame", arbitration_id=0x100, size=8)
+    frame.add_signal(canmatrix.Signal("Signal", size=8, factor=decimal.Decimal(factor), unit=unit))
+    db.add_frame(frame)
+    path = str(tmp_path / ("out." + extension))
+    canmatrix.formats.dumpp({"": db}, path)
+
+    signal = canmatrix.formats.loadp(path)[""].frames[0].signals[0]
+    assert signal.unit == unit
+    assert signal.factor == decimal.Decimal(factor)
+
+
+@pytest.mark.parametrize("factor", ["1", "0.5", "-2"])
+@pytest.mark.parametrize("is_signed, offset", [(False, "0"), (False, "-40"), (False, "3.5"), (True, "0")])
+def test_xls_reads_range(tmp_path, factor, is_signed, offset):
+    db = canmatrix.CanMatrix()
+    frame = canmatrix.Frame("Frame", arbitration_id=0x100, size=8)
+    expected = canmatrix.Signal("Signal", size=8, is_signed=is_signed,
+                                factor=decimal.Decimal(factor), offset=decimal.Decimal(offset))
+    frame.add_signal(expected)
+    db.add_frame(frame)
+    path = str(tmp_path / "out.xls")
+    canmatrix.formats.dumpp({"": db}, path)
+
+    signal = canmatrix.formats.loadp(path)[""].frames[0].signals[0]
+    assert (signal.min, signal.max) == (expected.min, expected.max)
+    assert (signal.offset, signal.is_signed) == (expected.offset, expected.is_signed)
+
+
+def test_xls_partial_range_keeps_offset(tmp_path):
+    db = canmatrix.CanMatrix()
+    frame = canmatrix.Frame("Frame", arbitration_id=0x100, size=8)
+    frame.add_signal(canmatrix.Signal("Signal", size=8, min=10, max=200))
+    db.add_frame(frame)
+    path = str(tmp_path / "out.xls")
+    canmatrix.formats.dumpp({"": db}, path)
+
+    signal = canmatrix.formats.loadp(path)[""].frames[0].signals[0]
+    assert (signal.min, signal.max, signal.offset) == (10, 200, 0)

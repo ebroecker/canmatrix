@@ -542,7 +542,8 @@ def load(file, **options):
             if " " in factor and factor.lstrip("-")[:1].isdigit():
                 (factor, unit) = factor.split(" ", 1)
                 factor = factor.strip()
-                unit = unit.strip()
+                # "2 -" is a factor without unit, "2  -" is the unit "-"
+                unit = "" if unit == "-" else unit.strip()
                 new_signal.unit = unit
                 new_signal.factor = new_signal.float_factory(factor)
             else:

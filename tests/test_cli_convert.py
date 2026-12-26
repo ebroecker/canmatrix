@@ -6,6 +6,7 @@ import tempfile
 import pytest
 import canmatrix.formats
 
+from canmatrix.ArbitrationId import ArbitrationId
 from canmatrix.utils import arbitration_id_converter
 from canmatrix.Frame import Frame
 from canmatrix.Signal import Signal
@@ -165,6 +166,31 @@ def test_change_frame_id(tmpdir, run):
 def test_change_frame_id_of_missing_frame(tmpdir, run):
     result = run("--changeFrameId", "5:666", create_dbc(), "tmp2.dbc")
     assert any("frame with id 5 not found" in line for line in result.errlines)
+
+@pytest.mark.parametrize("change, expected", [
+    ("419361024:419361280", {"extended": (0x18FEF200, True), "extendedLow": (0x123, True), "standard": (0x123, False)}),
+    ("2566844672:2566844928", {"extended": (0x18FEF200, True), "extendedLow": (0x123, True), "standard": (0x123, False)}),
+    ("2147483939:419361280", {"extended": (0x18FEF100, True), "extendedLow": (0x18FEF200, True), "standard": (0x123, False)}),
+    ("419361024:666", {"extended": (666, True), "extendedLow": (0x123, True), "standard": (0x123, False)}),
+    ("291:419361280", {"extended": (0x18FEF100, True), "extendedLow": (0x123, True), "standard": (0x18FEF200, True)}),
+    ("291:666", {"extended": (0x18FEF100, True), "extendedLow": (0x123, True), "standard": (666, False)}),
+])
+def test_change_frame_id_of_extended_frame(tmpdir, run, change, expected):
+    matrix = CanMatrix()
+    for name, frame_id, extended in (
+        ("extended", 0x18FEF100, True), ("extendedLow", 0x123, True), ("standard", 0x123, False)
+    ):
+        matrix.add_frame(Frame(name, arbitration_id=ArbitrationId(frame_id, extended=extended), size=8))
+    input_file = str(tmpdir / "input.dbc")
+    output_file = str(tmpdir / "output.dbc")
+    canmatrix.formats.dumpp({"": matrix}, input_file)
+
+    result = run("--changeFrameId", change, input_file, output_file)
+
+    assert result.ret == 0
+    changed = canmatrix.formats.loadp_flat(output_file)
+    assert {f.name: (f.arbitration_id.id, f.arbitration_id.extended) for f in changed.frames} == expected
+
 
 def test_set_frame_fd(tmpdir, run):
     inputFile = create_dbc_with_special_char()
