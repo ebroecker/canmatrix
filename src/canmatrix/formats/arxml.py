@@ -40,6 +40,7 @@ import canmatrix.types
 import canmatrix.utils
 import lxml.etree
 from canmatrix.ArbitrationId import ArbitrationId
+from canmatrix.AutosarE2EProperties import AutosarE2EProperties
 from canmatrix.AutosarSecOCProperties import AutosarSecOCProperties
 from canmatrix._canmatrix import CanMatrix, matrix_class
 from canmatrix.Define import Define
@@ -1156,7 +1157,7 @@ def get_signalgrp_and_signals(sys_signal, sys_signal_array, frame, group_id, ea)
         _tmp_ele = ea.get_child(trans_isignal_propss_elem, "DATA-LENGTH")
         e2e_data_length = int(_tmp_ele.text, 0) if _tmp_ele is not None else None
 
-        e2e_properties = canmatrix.AutosarE2EProperties(e2e_profile, e2e_data_id_mode, e2e_data_ids, e2e_data_length)
+        e2e_properties = AutosarE2EProperties(e2e_profile, e2e_data_id_mode, e2e_data_ids, e2e_data_length)
 
     # arxml: system name = SHORT-NAME of the referenced SYSTEM-SIGNAL-GROUP (#777)
     sys_signal_group = ea.follow_ref(sys_signal, "SYSTEM-SIGNAL-GROUP-REF")
