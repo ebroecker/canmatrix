@@ -546,7 +546,8 @@ def load(file, **options):
             if " " in factor and factor.lstrip("-")[:1].isdigit():
                 (factor, unit) = factor.strip().split(" ", 1)
                 factor = factor.strip()
-                unit = unit.strip()
+                # "2 -" is a factor without unit, "2  -" is the unit "-"
+                unit = "" if unit == "-" else unit.strip()
                 new_signal.unit = unit
                 try:
                     # if prevents overwriting explicit factor (if given)
