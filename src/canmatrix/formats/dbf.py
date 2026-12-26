@@ -300,10 +300,8 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 factor = float_factory(factor)
                 offset = float_factory(offset)
 
-                if len(temp_array) > 12:
-                    receiver = temp_array[12].split(',')
-                else:
-                    receiver = []
+                # the receiving nodes are the remaining comma separated fields
+                receiver = [ecu.strip() for ecu in temp_array[12:] if ecu.strip()]
 
                 if multiplex == 'M':
                     multiplex = 'Multiplexor'

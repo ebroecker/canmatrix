@@ -49,6 +49,18 @@ def test_import_extended_frame():
     assert frame.signals[0].attributes["sigAttr"] == "2"
 
 
+@pytest.mark.parametrize("nodes, receivers", [("ECU2,ECU3", ["ECU2", "ECU3"]), ("ECU2", ["ECU2"]), ("", [])])
+def test_import_signal_receivers(nodes, receivers):
+    dbf = io.BytesIO((u"[PROTOCOL] CAN\n"
+                      u"[START_MSG] Msg,100,8,1,1,S,ECU1\n"
+                      u"[START_SIGNALS] Speed,8,1,0,U,255,0,1,0,1,km/h,," + nodes + u"\n"
+                      u"[END_MSG]\n"
+                      u"[NODE] ECU1,ECU2,ECU3\n").encode("utf-8"))
+    db = canmatrix.formats.load_flat(dbf, "dbf")
+    assert db.frames[0].signals[0].receivers == receivers
+    assert db.frames[0].receivers == receivers
+
+
 def test_extended_frame_round_trip():
     db = CanMatrix()
     frame = Frame("extFrame", arbitration_id=ArbitrationId(id=0x1234567, extended=True), size=8)
