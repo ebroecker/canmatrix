@@ -718,6 +718,23 @@ def test_no_initial_value():
 #    assert matrix.frames[0].signals[0].initial_value == 10
 
 
+def test_start_value_of_every_signal():
+    db = CanMatrix()
+    frame = Frame("Msg", arbitration_id=0x123, size=8)
+    for number, initial_value in enumerate([0, -10, 5]):
+        frame.add_signal(Signal("Sig{}".format(number), start_bit=8 * number, size=8, is_signed=False,
+                                offset=-40, initial_value=initial_value))
+    db.add_frame(frame)
+
+    outdbc = io.BytesIO()
+    canmatrix.formats.dump(db, outdbc, "dbc")
+
+    lines = [line for line in outdbc.getvalue().decode("utf8").splitlines() if line.startswith("BA_ ")]
+    assert lines == ['BA_ "GenSigStartValue" SG_ 291 Sig{} {};'.format(*item) for item in enumerate([40, 30, 45])]
+    signals = canmatrix.formats.loads_flat(outdbc.getvalue(), "dbc").frames[0].signals
+    assert [signal.initial_value for signal in signals] == [0, -10, 5]
+
+
 def test_int_attribute_zero():
     db = CanMatrix()
     frame = Frame("some Frame")

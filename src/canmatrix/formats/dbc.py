@@ -201,6 +201,10 @@ def dump(in_db, f, **options):
 
     output_names = collections.defaultdict(dict)  # type: typing.Dict[canmatrix.Frame, typing.Dict[canmatrix.Signal, str]]
 
+    # the define has to exist before the attributes of the first signal are set
+    if any(signal.phys2raw(None) != 0 for frame in db.frames for signal in frame.signals):
+        db.add_signal_defines("GenSigStartValue", 'FLOAT 0 100000000000')
+
     for frame in db.frames:
         # fix long frame names , warn if the frame name exceeds 32 characters
         if len(frame.name) > 32:
@@ -241,9 +245,6 @@ def dump(in_db, f, **options):
         for signal in frame.signals:
             if signal.cycle_time != 0:
                 signal.add_attribute("GenSigCycleTime", signal.cycle_time)
-            if signal.initial_value != 0 and "GenSigStartValue" not in db.signal_defines:
-                db.add_signal_defines("GenSigStartValue", 'FLOAT 0 100000000000')
-                
             if "GenSigStartValue" in db.signal_defines:
                 if signal.phys2raw(None) != 0:
                     if db.signal_defines["GenSigStartValue"].defaultValue is None:
@@ -266,9 +267,6 @@ def dump(in_db, f, **options):
         if len([s for fr in db.frames for s in fr.signals]) > 0:
             if max([x.cycle_time for y in db.frames for x in y.signals]) > 0:
                 db.add_signal_defines("GenSigCycleTime", 'INT 0 65535')
-
-            if max([x.phys2raw(None) for y in db.frames for x in y.signals]) > 0 or min([x.phys2raw(None) for y in db.frames for x in y.signals]) < 0:
-                db.add_signal_defines("GenSigStartValue", 'FLOAT 0 100000000000')
 
 
 
