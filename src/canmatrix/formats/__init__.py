@@ -106,6 +106,9 @@ def dump(can_matrix_or_cluster, file_object, export_type, **options):
     # type: (typing.Union[canmatrix.CanMatrix, typing.Mapping[str, canmatrix.CanMatrix]], typing.IO, str, **str) -> None
     module_instance = sys.modules["canmatrix.formats." + export_type]
     if isinstance(can_matrix_or_cluster, CanMatrix):
+        if "clusterExporter" in supportedFormats[export_type]:
+            # these exporters take a cluster: a single matrix is a cluster of one
+            can_matrix_or_cluster = {"": can_matrix_or_cluster}
         module_instance.dump(can_matrix_or_cluster, file_object, **options)  # type: ignore
     elif "clusterExporter" in supportedFormats[export_type]:
         module_instance.dump(can_matrix_or_cluster, file_object, **options)  # type: ignore

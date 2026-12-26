@@ -213,3 +213,25 @@ def test_excel_factor_roundtrip(tmp_path, extension, factor):
     for signal in frame.signals:
         decoded = frame.decode(b"\x05" * 8)[signal.name]
         assert decoded.phys_value == 5 * Decimal(factor) + signal.offset
+
+
+@pytest.mark.parametrize("export_type", ["arxml", "kcd"])
+def test_dump_single_matrix_to_cluster_format(export_type, tmp_path):
+    """A single CanMatrix gives the same file as a cluster holding only it."""
+    pytest.importorskip("lxml")
+    db = canmatrix.CanMatrix()
+    frame = canmatrix.Frame("frame", arbitration_id=canmatrix.ArbitrationId(1), size=8, transmitters=["ECU"])
+    frame.add_signal(canmatrix.Signal("signal", size=8))
+    db.add_frame(frame)
+    db.add_ecu(canmatrix.Ecu("ECU"))
+    path = tmp_path / ("target." + export_type)  # kcd names an unnamed bus after the file
+
+    def export(matrix):
+        with path.open("wb") as out:
+            canmatrix.formats.dump(matrix, out, export_type)
+        return path.read_bytes()
+
+    single = export(db)
+
+    assert single == export({"": db})
+    assert b"signal" in single
