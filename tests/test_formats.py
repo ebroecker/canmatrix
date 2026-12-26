@@ -248,3 +248,18 @@ def test_dump_single_matrix_to_cluster_format(export_type, tmp_path):
 
     assert single == export({"": db})
     assert b"signal" in single
+
+
+def test_fibex_load_without_sender_and_receiver():
+    pytest.importorskip("lxml")
+    db = canmatrix.CanMatrix()
+    frame = canmatrix.Frame("Msg", arbitration_id=canmatrix.ArbitrationId(0x123), size=8)
+    frame.add_signal(canmatrix.Signal("Sig", start_bit=0, size=8))
+    db.add_frame(frame)
+
+    with io.BytesIO() as out:
+        canmatrix.formats.dump(db, out, "fibex")
+        loaded = canmatrix.formats.loads_flat(out.getvalue(), "fibex")
+
+    assert loaded.frames[0].transmitters == []
+    assert loaded.frames[0].signals[0].receivers == []
