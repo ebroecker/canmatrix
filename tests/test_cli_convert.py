@@ -324,6 +324,35 @@ def test_copy_ecus_direction_applies_to_one_ecu_only(tmpdir, run):
         # recBU2 has no suffix, so its rx frame is copied as well
         assert "testFrame2" in content
 
+@pytest.mark.parametrize("ecus", ["A:rx,B", "B,A:rx"])
+def test_copy_ecus_keeps_receivers_of_all_selected_ecus(tmp_path, run, ecus):
+    in_file = tmp_path / "in.dbc"
+    in_file.write_text('BU_: A B C\n'
+                       'BO_ 1 F1: 8 B\n SG_ s : 0|8@1+ (1,0) [0|255] "" A\n'
+                       'BO_ 2 F2: 8 C\n SG_ t : 0|8@1+ (1,0) [0|255] "" B\n')
+    out_file = tmp_path / "out.dbc"
+
+    run(str(in_file), str(out_file), "--ecus=" + ecus)
+
+    db = canmatrix.formats.loadp_flat(str(out_file))
+    assert sorted(ecu.name for ecu in db.ecus) == ["A", "B", "C"]
+    assert db.frame_by_name("F1").signal_by_name("s").receivers == ["A"]
+
+
+def test_merge_ecu_keeps_receivers_of_target(tmp_path, run):
+    in_file = tmp_path / "in.dbc"
+    in_file.write_text('BU_: A B\nBO_ 1 F1: 8 B\n SG_ s : 0|8@1+ (1,0) [0|255] "" A\n')
+    other_file = tmp_path / "other.dbc"
+    other_file.write_text('BU_: C\nBO_ 2 F2: 8 C\n SG_ t : 0|8@1+ (1,0) [0|255] "" Vector__XXX\n')
+    out_file = tmp_path / "out.dbc"
+
+    run(str(in_file), str(out_file), "--merge=" + str(other_file) + ":ecu=C")
+
+    db = canmatrix.formats.loadp_flat(str(out_file))
+    assert sorted(ecu.name for ecu in db.ecus) == ["A", "B", "C"]
+    assert db.frame_by_name("F1").signal_by_name("s").receivers == ["A"]
+
+
 def test_copy_frames(tmpdir, run):
     inputFile = create_dbc()
     result = run("--frames", "testFrame3", inputFile, "tmp2.dbc")
