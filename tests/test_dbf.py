@@ -119,6 +119,45 @@ def test_import_attribute_values_without_quotes():
     assert db.ecu_by_name("testBU").attributes == {"NetworkNode": "273"}
 
 
+@pytest.mark.parametrize("default, attributes, initial_value", [
+    ("5", ['291,S,sig,"GenSigStartValue","25"'], 10),
+    ("5", [], -30),
+    ("", [], 0),
+])
+def test_import_initial_value(default, attributes, initial_value):
+    lines = [
+        "[PROTOCOL] CAN",
+        "[START_MSG] testFrame,291,8,1,1,S,testBU",
+        "[START_SIGNALS] sig,8,1,0,U,255,0,1,-40,2,,,",
+        "[END_MSG]",
+        "[START_PARAM_SIG]",
+        '"GenSigStartValue",FLOAT,{},0,255'.format(default),
+        "[END_PARAM_SIG]",
+        "[START_PARAM_SIG_VAL]",
+        *attributes,
+        "[END_PARAM_SIG_VAL]",
+    ]
+
+    signal = canmatrix.formats.loads_flat("\n".join(lines), "dbf").frames[0].signals[0]
+
+    assert signal.initial_value == initial_value
+
+
+def test_initial_values_round_trip():
+    db = CanMatrix()
+    frame = Frame("testFrame", arbitration_id=ArbitrationId(id=0x123), size=8)
+    for number, initial_value in enumerate([0, -40, 10]):
+        frame.add_signal(Signal("sig{}".format(number), start_bit=8 * number, size=8, is_signed=False,
+                                offset=-40, initial_value=initial_value))
+    db.add_frame(frame)
+
+    outdbf = io.BytesIO()
+    canmatrix.formats.dump(db, outdbf, "dbf")
+    db2 = canmatrix.formats.load_flat(io.BytesIO(outdbf.getvalue()), "dbf")
+
+    assert [signal.initial_value for signal in db2.frames[0].signals] == [0, -40, 10]
+
+
 def test_network_attributes_round_trip():
     db = CanMatrix()
     db.add_frame(Frame("testFrame", arbitration_id=ArbitrationId(id=0x123), size=8))
