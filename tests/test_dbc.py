@@ -377,6 +377,32 @@ def test_defines_with_spaces():
     assert matrix.ecus[0].attributes["Description X"] == "Some Some Text"
 
 
+def test_export_attributes_without_define():
+    dbc = io.BytesIO(textwrap.dedent(u'''\
+        BU_: someEcu
+
+        BO_ 1 someFrame: 8 someEcu
+         SG_ someSignal : 0|8@1+ (1,0) [0|255] "" someEcu
+
+        BA_ "Project" 7;
+        BA_ "Address" BU_ someEcu 1;
+        BA_ "Length" BO_ 1 2;
+        BA_ "Sensor" SG_ 1 someSignal 3;
+    ''').encode('utf-8'))
+    matrix = canmatrix.formats.dbc.load(dbc)
+
+    outdbc = io.BytesIO()
+    canmatrix.formats.dump(matrix, outdbc, "dbc")
+
+    outdbc.seek(0)
+    loaded = canmatrix.formats.dbc.load(outdbc)
+    assert loaded.attributes == {"Project": "7"}
+    assert loaded.ecus[0].attributes == {"Address": "1"}
+    assert loaded.frames[0].attributes == {"Length": "2"}
+    assert loaded.frames[0].signals[0].attributes == {"Sensor": "3"}
+    assert loaded.frame_defines["Length"].type == "STRING"
+
+
 def test_writing_complex_multiplex():
     db = CanMatrix()
     frame = Frame("someFrame")

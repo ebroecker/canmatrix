@@ -380,6 +380,14 @@ def dump(in_db, f, **options):
                                           dbc_export_comment_encoding, dbc_export_encoding))
     f.write("\n".encode(dbc_export_encoding, ignore_encoding_errors))
 
+    # an attribute without a define would make the file invalid
+    for add_defines, elements in [(db.add_global_defines, [db]), (db.add_ecu_defines, db.ecus),
+                                  (db.add_frame_defines, db.frames),
+                                  (db.add_signal_defines, [signal for frame in db.frames for signal in frame.signals])]:
+        for element in elements:
+            for attrib in element.attributes:
+                add_defines(attrib, "STRING")
+
     defaults = {}  # type: typing.Dict[str, str]
 
     # write defines
