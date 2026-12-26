@@ -299,6 +299,55 @@ def test_fibex_marks_extended_frame_id(extended):
     assert (b'EXTENDED-ADDRESSING="true"' in data.getvalue()) is extended
 
 
+def test_fibex_receivers_roundtrip():
+    pytest.importorskip("lxml")
+    db = canmatrix.CanMatrix()
+    for name in ("Sender", "Receiver", "Logger"):
+        db.add_ecu(canmatrix.Ecu(name))
+        db.ecu_by_name(name).add_comment("comment of " + name)
+    frame = canmatrix.Frame("Msg", arbitration_id=canmatrix.ArbitrationId(1), size=8, transmitters=["Sender"])
+    frame.add_signal(canmatrix.Signal("Speed", size=8, receivers=["Receiver", "Logger"]))
+    frame.add_signal(canmatrix.Signal("Torque", start_bit=8, size=8, receivers=["Logger"]))
+    frame.update_receiver()
+    db.add_frame(frame)
+    exported = io.BytesIO()
+    canmatrix.formats.dump(db, exported, "fibex")
+
+    loaded = canmatrix.formats.loads_flat(exported.getvalue(), "fibex")
+
+    assert [sorted(signal.receivers) for signal in loaded.frames[0].signals] == [["Logger", "Receiver"], ["Logger"]]
+    assert sorted(loaded.frames[0].receivers) == ["Logger", "Receiver"]
+    assert sorted((ecu.name, ecu.comment) for ecu in loaded.ecus) == [
+        ("Logger", "comment of Logger"), ("Receiver", "comment of Receiver"), ("Sender", "comment of Sender")]
+
+
+def test_fibex_load_ports_with_complete_frame():
+    """NI XNET describes the ports of an ECU with COMPLETE-FRAME."""
+    etree = pytest.importorskip("lxml.etree")
+    db = canmatrix.CanMatrix()
+    db.add_ecu(canmatrix.Ecu("Sender"))
+    db.add_ecu(canmatrix.Ecu("Receiver"))
+    frame = canmatrix.Frame("Msg", arbitration_id=canmatrix.ArbitrationId(1), size=8, cycle_time=100,
+                            transmitters=["Sender"], receivers=["Receiver"])
+    frame.add_signal(canmatrix.Signal("Sig", size=8))
+    db.add_frame(frame)
+    exported = io.BytesIO()
+    canmatrix.formats.dump(db, exported, "fibex")
+    root = etree.fromstring(exported.getvalue())
+    namespace = "{%s}" % canmatrix.formats.fibex.fx
+    for included_pdus in root.findall(".//" + namespace + "INCLUDED-PDUS"):
+        port = included_pdus.getparent()
+        port.remove(included_pdus)
+        etree.SubElement(port, namespace + "COMPLETE-FRAME")
+
+    loaded = canmatrix.formats.loads_flat(etree.tostring(root), "fibex")
+
+    assert loaded.frames[0].cycle_time == 100
+    assert loaded.frames[0].transmitters == ["Sender"]
+    assert loaded.frames[0].signals[0].receivers == ["Receiver"]
+    assert sorted(ecu.name for ecu in loaded.ecus) == ["Receiver", "Sender"]
+
+
 @pytest.mark.parametrize("export_type", ["arxml", "kcd"])
 def test_dump_single_matrix_to_cluster_format(export_type, tmp_path):
     """A single CanMatrix gives the same file as a cluster holding only it."""

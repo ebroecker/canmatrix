@@ -430,6 +430,32 @@ def get_physical_limit(fe, compu_method, tag):
         return None
 
 
+def get_cycle_time(fe, channel, pdu):
+    # type: (Fe, _Element, _Element) -> int
+    for triggering in fe.selector(pdu, "<<!PDU-REF/.."):
+        if triggering.tag == fe.ns + "PDU-TRIGGERING" and fe.find_parent(triggering, "CHANNEL") is channel:
+            for value in fe.selector(triggering, "/TIMINGS/CYCLIC-TIMING/REPEATING-TIME-RANGE/VALUE"):
+                if value.text.startswith("PT") and value.text.endswith("S"):
+                    return int(decimal.Decimal(value.text[2:-1]) * 1000)
+    return 0
+
+
+def create_ecu(fe, element):
+    # type: (Fe, _Element) -> Ecu
+    ecu = Ecu(fe.sn(element).strip())
+    ecu.add_comment(fe.get_desc_or_longname(element))
+    return ecu
+
+
+def get_ecus_of_functions(fe, signal):
+    # type: (Fe, _Element) -> typing.List[_Element]
+    """Get the ECUs with a function that has the signal as input."""
+    ports = [a for a in fe.selector(signal, "<<!SIGNAL-REF/..") if a.tag == fe.ns + "INPUT-PORT"]
+    functions = [fe.find_parent(a, "FUNCTION") for a in ports]
+    return [fe.get_referencable_parent(a) for function in functions if function is not None
+            for a in fe.selector(function, "<<ECU")]
+
+
 def get_signals_for_pdu(fe, pdu, overall_startbit = 0):
     signals = []
     ecus = []
@@ -448,9 +474,11 @@ def get_signals_for_pdu(fe, pdu, overall_startbit = 0):
         receiver_ecus = []
         for ecu_instance_ref in ecu_instance_refs:
             if len(fe.selector(ecu_instance_ref, "^INPUT-PORT")) > 0:
-                ecu_name = fe.sn(fe.get_referencable_parent(ecu_instance_ref))
-                receiver_ecus.append(ecu_name)
-                ecus.append(Ecu(name=ecu_name.strip()))
+                ecus.append(create_ecu(fe, fe.get_referencable_parent(ecu_instance_ref)))
+                receiver_ecus.append(ecus[-1].name)
+        for ecu_element in get_ecus_of_functions(fe, signal):
+            ecus.append(create_ecu(fe, ecu_element))
+            receiver_ecus.append(ecus[-1].name)
 
         signal_name = fe.sn(signal)
         coding = fe.selector(signal, ">CODING-REF")[0]
@@ -571,6 +599,9 @@ def load(f, **_options):
                 ports = fe.selector(ft, "<<ECU/..")
                 output_ports = [a for a in ports if a.tag == fe.ns + "OUTPUT-PORT"]
                 sending_ecus = [fe.get_referencable_parent(a) for a in output_ports]
+                # these ECUs receive all signals of the frame
+                receiving_ecus = [fe.get_referencable_parent(a) for a in ports if a.tag == fe.ns + "INPUT-PORT"
+                                  and len(fe.selector(a, "/COMPLETE-FRAME")) > 0]
                 arbitration_id_element = fe.selector(ft, "//IDENTIFIER-VALUE")[0]
                 arbitration_id = int(arbitration_id_element.text)
                 extended = arbitration_id_element.attrib.get("EXTENDED-ADDRESSING", 'false') == 'true'
@@ -606,21 +637,16 @@ def load(f, **_options):
 
                 #                fe.selector(pdu, "<<!PDU-TRIGGERING")
                 frame.size = frame_size
-                if len(output_ports) > 0:
-                    pdu_triggerings = fe.selector(output_ports[0], ">>PDU-TRIGGERING-REF")
-                    if len(pdu_triggerings) > 0:
-                        cyclic_timing_element = fe.selector(pdu_triggerings[0],
-                                                    "/TIMINGS/CYCLIC-TIMING/REPEATING-TIME-RANGE/VALUE")
-                        if len(cyclic_timing_element) > 0:
-                            time_value_string = cyclic_timing_element[0].text
-                            if time_value_string.startswith("PT") and time_value_string.endswith("S"):
-                                frame.cycle_time = int(decimal.Decimal(time_value_string[2:-1]) * 1000)
+                frame.cycle_time = get_cycle_time(fe, channel, pdu)
                 frame.transmitters = [fe.sn(a) for a in sending_ecus]
                 for ecu_element in sending_ecus:
-                    ecu_name = fe.sn(ecu_element)
-                    cm_ecu = Ecu(ecu_name)
-                    cm_ecu.add_comment(fe.get_desc_or_longname(ecu_element))
-                    db.add_ecu(cm_ecu)
+                    db.add_ecu(create_ecu(fe, ecu_element))
+                for ecu_element in receiving_ecus:
+                    ecu = create_ecu(fe, ecu_element)
+                    db.add_ecu(ecu)
+                    for signal in frame.signals:
+                        signal.add_receiver(ecu.name)
+                frame.update_receiver()
                 frame.arbitration_id = ArbitrationId(extended=extended, id=arbitration_id)
 
                 frame.add_comment(fe.get_desc_or_longname(pdu))
