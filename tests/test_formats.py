@@ -50,6 +50,22 @@ def test_kcd_min_max_roundtrip():
     assert [(signal.min, signal.max) for signal in matrix.frames[0].signals] == [(0, 1), (0, 500)]
 
 
+def test_kcd_one_letter_ecu_roundtrip():
+    matrix = canmatrix.CanMatrix()
+    matrix.add_ecu(canmatrix.Ecu("A"))
+    matrix.add_ecu(canmatrix.Ecu("B"))
+    frame = canmatrix.Frame("frame", arbitration_id=canmatrix.ArbitrationId(1), size=8, transmitters=["A"])
+    frame.add_signal(canmatrix.Signal("signal", size=8, receivers=["B"]))
+    matrix.add_frame(frame)
+
+    output = io.BytesIO()
+    canmatrix.formats.dump({"Bench": matrix}, output, "kcd")
+    frame = canmatrix.formats.loads_flat(output.getvalue(), "kcd").frames[0]
+
+    assert frame.transmitters == ["A"]
+    assert frame.signals[0].receivers == ["B"]
+
+
 def test_kcd_multiplexor_roundtrip():
     # A Multiplex element has the same attributes and children as a Signal.
     cluster = canmatrix.formats.loads(b'''

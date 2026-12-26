@@ -87,7 +87,7 @@ def create_signal(signal, node_list, type_enums, tag='Signal'):
 
     consumer = lxml.etree.Element('Consumer')
     for receiver in signal.receivers:
-        if receiver in node_list and len(receiver) > 1:
+        if receiver in node_list:
             node_ref = lxml.etree.Element('NodeRef', id=str(node_list[receiver]))
             consumer.append(node_ref)
         if len(consumer) > 0:  # if consumer has children
@@ -208,7 +208,7 @@ def dump(dbs, f, **_options):
             producer = lxml.etree.Element('Producer')
 
             for transmitter in frame.transmitters:
-                if transmitter in node_list and len(transmitter) > 1:
+                if transmitter in node_list:
                     node_ref = lxml.etree.Element(
                         'NodeRef',
                         id=str(node_list[transmitter]))
