@@ -76,8 +76,8 @@ def to_dict(db, export_all=False, native_types=False, motorola_bit_format="lsb",
                         start_little=True)] = {
                     "name": signal.name,
                     "bit_length": signal.size,
-                    "factor": signal.factor,
-                    "offset": signal.offset}
+                    "factor": float(signal.factor),
+                    "offset": float(signal.offset)}
             export_dict['messages'].append(
                 {"name": frame.name, "id": hex(frame.arbitration_id.id), "signals": signals})
 

@@ -214,6 +214,21 @@ def test_export_native():
     assert (data['messages'][0]['signals'][0]['offset'] == 1)
 
 
+def test_export_canard():
+    matrix = CanMatrix()
+    frame = Frame(name="test_frame", size=6, arbitration_id=ArbitrationId(0x10))
+    frame.add_signal(Signal("Speed", start_bit=8, size=16, factor="0.123", offset="-1"))
+    matrix.add_frame(frame)
+    outfile = io.BytesIO()
+    canmatrix.formats.dump(matrix, outfile, "json", jsonExportCanard=True)
+
+    assert json.loads(outfile.getvalue().decode("utf-8")) == {"messages": [{
+        "name": "test_frame",
+        "id": "0x10",
+        "signals": {"8": {"name": "Speed", "bit_length": 16, "factor": 0.123, "offset": -1}},
+    }]}
+
+
 def test_export_all_native():
     matrix = CanMatrix()
     frame = Frame(name="test_frame", size=6, arbitration_id=10)
