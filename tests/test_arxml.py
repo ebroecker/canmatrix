@@ -220,3 +220,36 @@ def test_empty_display_name_unit(name, tmp_path):
     assert all(s.unit == "" for s in signals)
     for ext in ("sym", "kcd"):
         canmatrix.formats.dumpp({"": matrix}, str(tmp_path / ("out." + ext)))
+
+
+@pytest.mark.parametrize("ar_version", ["3.2.3", "4.1.0"])
+def test_arxml_export_signals_with_same_name(ar_version):
+    import io
+
+    db = canmatrix.CanMatrix()
+    for ecu in ("Gateway", "Dash", "Brake"):
+        db.add_ecu(canmatrix.Ecu(ecu))
+    engine = canmatrix.Frame("Engine", arbitration_id=canmatrix.ArbitrationId(1), size=8, transmitters=["Gateway"])
+    engine.add_signal(canmatrix.Signal("Temp", size=8, is_signed=False, factor="0.5", offset="-40", unit="degC",
+                                       receivers=["Dash"], comment="coolant", values={1: "cold"}))
+    gearbox = canmatrix.Frame("Gearbox", arbitration_id=canmatrix.ArbitrationId(2), size=8, transmitters=["Dash"])
+    gearbox.add_signal(canmatrix.Signal("Temp", size=16, is_signed=False, factor="0.01", unit="K",
+                                        receivers=["Brake"], comment="oil"))
+    gearbox.add_signal(canmatrix.Signal("Speed", start_bit=16, size=12, is_signed=False, receivers=["Brake"], comment="rpm"))
+    engine.add_signal_group("Data", 1, ["Temp"])
+    gearbox.add_signal_group("Data", 1, ["Temp", "Speed"])
+    db.add_frame(engine)
+    db.add_frame(gearbox)
+
+    out = io.BytesIO()
+    canmatrix.formats.dump({"": db}, out, "arxml", arVersion=ar_version)
+    imported = canmatrix.formats.loads_flat(out.getvalue(), "arxml")
+
+    for frame in db.frames:
+        imported_frame = imported.frame_by_id(frame.arbitration_id)
+        for signal in frame.signals:
+            imported_signal = imported_frame.signal_by_name(signal.name)
+            for attribute in ("size", "factor", "offset", "unit", "receivers", "comment", "values"):
+                assert (attribute, getattr(imported_signal, attribute)) == (attribute, getattr(signal, attribute))
+        assert [sorted(s.name for s in g.signals) for g in imported_frame.signalGroups] == [
+            sorted(s.name for s in g.signals) for g in frame.signalGroups]

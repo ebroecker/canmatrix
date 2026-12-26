@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import copy
 import decimal
+import itertools
 import logging
 import re
 import typing
@@ -382,6 +383,51 @@ def element_exists(parent, element_name, short_name):
     return False
 
 
+def get_signal_paths(dbs):
+    # type: (typing.Mapping[str, CanMatrix]) -> typing.Dict[int, str]
+    """Get the path of each signal and signal group for the export, by the id of the object.
+
+    The path is relative to the packages ISignal, Signal, DataType, Semantics and Unit. The last part has to be
+    the name of the signal. If another signal has the same name, a sub package named after the frame is added."""
+    paths = {}  # type: typing.Dict[int, str]
+    used = set()  # type: typing.Set[str]
+    for db in dbs.values():
+        for frame in db.frames:
+            if frame.is_complex_multiplexed:
+                continue
+            for item in itertools.chain(frame.signals, frame.signalGroups):
+                path = item.name
+                package = "FRAME_" + frame.name
+                while path in used:
+                    path = "{}/{}".format(package, item.name)
+                    package += "_"
+                used.add(path)
+                paths[id(item)] = path
+    return paths
+
+
+def get_sub_packages(ar_package):
+    # type: (_Element) -> _Element
+    tag = 'AR-PACKAGES' if ar_package.getparent().tag == 'AR-PACKAGES' else 'SUB-PACKAGES'  # AR4 or AR3
+    sub_packages = ar_package.find(tag)
+    return create_sub_element(ar_package, tag) if sub_packages is None else sub_packages
+
+
+def get_elements_for_path(ar_package, path):
+    # type: (_Element, str) -> _Element
+    """Get the ELEMENTS node that belongs to a path of get_signal_paths."""
+    package_name = path.rpartition("/")[0]
+    if not package_name:
+        return ar_package.find('ELEMENTS')
+    sub_packages = get_sub_packages(ar_package)
+    for sub_package in reversed(sub_packages):
+        if sub_package.findtext('SHORT-NAME') == package_name:
+            return sub_package.find('ELEMENTS')
+    sub_package = create_sub_element(sub_packages, 'AR-PACKAGE')
+    create_sub_element(sub_package, 'SHORT-NAME', package_name)
+    return create_sub_element(sub_package, 'ELEMENTS')
+
+
 def get_base_type_of_signal(signal):
     # type: (Signal.Signal) -> typing.Tuple[str, int]
     """Get signal arxml-type and size based on the Signal properties."""
@@ -430,6 +476,8 @@ def dump(dbs, f, **options):
             for signal in frame.signals:
                 for rec in signal.receivers:
                     frame.add_receiver(rec.strip())
+
+    signal_paths = get_signal_paths(dbs)
 
     if ar_version[0] == "3":
         xsi = 'http://www.w3.org/2001/XMLSchema-instance'
@@ -541,17 +589,17 @@ def dump(dbs, f, **options):
                     continue
                 for signal in frame.signals:
                     isignal_triggering = create_sub_element(isignal_triggerings, 'I-SIGNAL-TRIGGERING')
-                    create_sub_element(isignal_triggering, 'SHORT-NAME', signal.name)
+                    create_sub_element(isignal_triggering, 'SHORT-NAME', signal_paths[id(signal)].replace('/', '_'))
                     isignal_port_refs = create_sub_element(isignal_triggering, 'I-SIGNAL-PORT-REFS')
 
                     for receiver in signal.receivers:
                         isignal_port_ref = create_sub_element(
                             isignal_port_refs,
                             'I-SIGNAL-PORT-REF',
-                            '/ECU/{0}/CN_{0}/{1}'.format(receiver, signal.name), dest='SIGNAL-PORT')
+                            '/ECU/{0}/CN_{0}/{1}'.format(receiver, signal_paths[id(signal)].replace('/', '_')), dest='SIGNAL-PORT')
 
                     isignal_ref = create_sub_element(
-                        isignal_triggering, 'SIGNAL-REF', dest='I-SIGNAL', text="/ISignal/{}".format(signal.name))
+                        isignal_triggering, 'SIGNAL-REF', dest='I-SIGNAL', text="/ISignal/{}".format(signal_paths[id(signal)]))
         else:
             isignal_triggerings = create_sub_element(physical_channel, 'I-SIGNAL-TRIGGERINGS')
             for frame in db.frames:
@@ -560,16 +608,16 @@ def dump(dbs, f, **options):
 
                 for signal in frame.signals:
                     isignal_triggering = create_sub_element(isignal_triggerings, 'I-SIGNAL-TRIGGERING')
-                    create_sub_element(isignal_triggering, 'SHORT-NAME', signal.name)
+                    create_sub_element(isignal_triggering, 'SHORT-NAME', signal_paths[id(signal)].replace('/', '_'))
                     isignal_port_refs = create_sub_element(isignal_triggering, 'I-SIGNAL-PORT-REFS')
                     for receiver in signal.receivers:
                         isignal_port_ref = create_sub_element(
                             isignal_port_refs,
                             'I-SIGNAL-PORT-REF',
-                            '/ECU/{0}/CN_{0}/{1}'.format(receiver, signal.name), dest='I-SIGNAL-PORT')
+                            '/ECU/{0}/CN_{0}/{1}'.format(receiver, signal_paths[id(signal)].replace('/', '_')), dest='I-SIGNAL-PORT')
 
                     isignal_ref = create_sub_element(isignal_triggering, 'I-SIGNAL-REF', dest='I-SIGNAL',
-                                                     text="/ISignal/{0}".format(signal.name))
+                                                     text="/ISignal/{0}".format(signal_paths[id(signal)]))
             ipdu_triggerings = create_sub_element(physical_channel, 'PDU-TRIGGERINGS')
             for frame in db.frames:
                 if frame.is_complex_multiplexed:
@@ -689,7 +737,7 @@ def dump(dbs, f, **options):
                             signal_to_pdu_mapping,
                             'PACKING-BYTE-ORDER',
                             'MOST-SIGNIFICANT-BYTE-FIRST')
-                signal_ref.text = "/ISignal/{0}".format(signal.name)
+                signal_ref.text = "/ISignal/{0}".format(signal_paths[id(signal)])
                 signal_ref.set('DEST', 'I-SIGNAL')
 
                 create_sub_element(signal_to_pdu_mapping, 'START-POSITION',
@@ -700,7 +748,7 @@ def dump(dbs, f, **options):
                 signal_to_pdu_mapping = create_sub_element(signal_to_pdu_mappings, 'I-SIGNAL-TO-I-PDU-MAPPING')
                 create_sub_element(signal_to_pdu_mapping, 'SHORT-NAME', group.name)
                 signal_ref = create_sub_element(signal_to_pdu_mapping, 'SIGNAL-REF',
-                                                text="/ISignal/{}".format(group.name), dest='I-SIGNAL')
+                                                text="/ISignal/{}".format(signal_paths[id(group)]), dest='I-SIGNAL')
                 # TODO: TRANSFER-PROPERTY: PENDING???
 
     #
@@ -716,6 +764,7 @@ def dump(dbs, f, **options):
                 continue
 
             for signal in frame.signals:
+                elements = get_elements_for_path(ar_package, signal_paths[id(signal)])
                 if element_exists(elements, 'I-SIGNAL', signal.name):
                     continue
 
@@ -738,22 +787,24 @@ def dump(dbs, f, **options):
                     compu_method_ref = create_sub_element(
                         sw_data_def_props_conditional,
                         'COMPU-METHOD-REF',
-                        '/DataType/Semantics/{}'.format(signal.name))
+                        '/DataType/Semantics/{}'.format(signal_paths[id(signal)]))
                     compu_method_ref.set('DEST', 'COMPU-METHOD')
                     unit_ref = create_sub_element(
                         sw_data_def_props_conditional,
                         'UNIT-REF',
-                        '/DataType/Unit/{}'.format(signal.name), dest='UNIT')
+                        '/DataType/Unit/{}'.format(signal_paths[id(signal)]), dest='UNIT')
 
                 sys_sig_ref = create_sub_element(signal_ele, 'SYSTEM-SIGNAL-REF')
-                sys_sig_ref.text = "/Signal/{}".format(signal.name)
+                sys_sig_ref.text = "/Signal/{}".format(signal_paths[id(signal)])
 
                 sys_sig_ref.set('DEST', 'SYSTEM-SIGNAL')
             for group in frame.signalGroups:
+                elements = get_elements_for_path(ar_package, signal_paths[id(group)])
                 signal_ele = create_sub_element(elements, 'I-SIGNAL')
                 create_sub_element(signal_ele, 'SHORT-NAME', group.name)
                 # arxml: reference the SYSTEM-SIGNAL-GROUP by its system name (#777)
-                sys_sig_ref = create_sub_element(signal_ele, 'SYSTEM-SIGNAL-REF', text="/Signal/{}".format(group.sys_name if group.sys_name else group.name),
+                sys_path = signal_paths[id(group)][:-len(group.name)] + (group.sys_name if group.sys_name else group.name)
+                sys_sig_ref = create_sub_element(signal_ele, 'SYSTEM-SIGNAL-REF', text="/Signal/{}".format(sys_path),
                                                  dest='SYSTEM-SIGNAL-GROUP')
 
     #
@@ -769,6 +820,7 @@ def dump(dbs, f, **options):
                 continue
 
             for signal in frame.signals:
+                elements = get_elements_for_path(ar_package, signal_paths[id(signal)])
                 if element_exists(elements, 'SYSTEM-SIGNAL', signal.name):
                     continue
 
@@ -781,7 +833,7 @@ def dump(dbs, f, **options):
                     l2.text = signal.comment
                 if ar_version[0] == "3":
                     data_type_ref = create_sub_element(signal_ele, 'DATA-TYPE-REF',
-                                                       text="/DataType/{}".format(signal.name))
+                                                       text="/DataType/{}".format(signal_paths[id(signal)]))
                     if signal.is_float:
                         data_type_ref.set('DEST', 'REAL-TYPE')
                     else:
@@ -791,6 +843,7 @@ def dump(dbs, f, **options):
                     # init_value_ref.set('DEST', 'INTEGER-LITERAL')
                     # init_value_ref.text = "/CONSTANTS/{}".format(signal.name)
             for group in frame.signalGroups:
+                elements = get_elements_for_path(ar_package, signal_paths[id(group)])
                 group_ele = create_sub_element(elements, 'SYSTEM-SIGNAL-GROUP')
                 create_sub_element(group_ele, 'SHORT-NAME', group.sys_name if group.sys_name else group.name)
                 if ar_version[0] == "3":
@@ -800,7 +853,7 @@ def dump(dbs, f, **options):
                 for member in group.signals:
                     member_ele = create_sub_element(
                         sys_signal_refs, 'SYSTEM-SIGNAL-REF', dest='SYSTEM-SIGNAL',
-                        text="/Signal/{}".format(member.name))
+                        text="/Signal/{}".format(signal_paths.get(id(member), member.name)))
 
     #
     # AR-PACKAGE Datatype
@@ -817,6 +870,7 @@ def dump(dbs, f, **options):
                     continue
 
                 for signal in frame.signals:
+                    elements = get_elements_for_path(ar_package, signal_paths[id(signal)])
                     if signal.is_float:
                         type_ele = create_sub_element(elements, 'REAL-TYPE')
                     else:
@@ -831,7 +885,7 @@ def dump(dbs, f, **options):
                         else:
                             encoding.text = "SINGLE"
                     compu_method_ref = create_sub_element(sw_data_def_props, 'COMPU-METHOD-REF', dest='COMPU-METHOD',
-                                                          text="/DataType/Semantics/{}".format(signal.name))
+                                                          text="/DataType/Semantics/{}".format(signal_paths[id(signal)]))
     else:
         created_types = []  # type: typing.List[str]
         for name in dbs:
@@ -853,10 +907,7 @@ def dump(dbs, f, **options):
                         else:
                             create_sub_element(sw_base_type, 'BASE-TYPE-ENCODING', '2C' if signal.is_signed else 'NONE')
 
-    if ar_version[0] == "3":
-        subpackages = create_sub_element(ar_package, 'SUB-PACKAGES')
-    else:
-        subpackages = create_sub_element(ar_package, 'AR-PACKAGES')
+    subpackages = get_sub_packages(ar_package)
     ar_package = create_sub_element(subpackages, 'AR-PACKAGE')
     create_sub_element(ar_package, 'SHORT-NAME', 'Semantics')
     elements = create_sub_element(ar_package, 'ELEMENTS')
@@ -867,6 +918,7 @@ def dump(dbs, f, **options):
                 continue
 
             for signal in frame.signals:
+                elements = get_elements_for_path(ar_package, signal_paths[id(signal)])
                 if element_exists(elements, 'COMPU-METHOD', signal.name):
                     continue
 
@@ -874,7 +926,7 @@ def dump(dbs, f, **options):
                 create_sub_element(compu_method, 'SHORT-NAME', signal.name)
                 create_sub_element(
                     compu_method, 'CATEGORY', 'SCALE_LINEAR_AND_TEXTTABLE' if signal.values else 'SCALE_LINEAR')
-                create_sub_element(compu_method, 'UNIT-REF', text="/DataType/Unit/{}".format(signal.name), dest='UNIT')
+                create_sub_element(compu_method, 'UNIT-REF', text="/DataType/Unit/{}".format(signal_paths[id(signal)]), dest='UNIT')
                 compu_int_to_phys = create_sub_element(
                     compu_method, 'COMPU-INTERNAL-TO-PHYS')
                 compu_scales = create_sub_element(compu_int_to_phys, 'COMPU-SCALES')
@@ -910,6 +962,7 @@ def dump(dbs, f, **options):
                 continue
 
             for signal in frame.signals:
+                elements = get_elements_for_path(ar_package, signal_paths[id(signal)])
                 if element_exists(elements, 'UNIT', signal.name):
                     continue
 
@@ -973,7 +1026,7 @@ def dump(dbs, f, **options):
                         else:
                             signal_port = create_sub_element(ecu_comm_port_instances, 'I-SIGNAL-PORT')
 
-                        create_sub_element(signal_port, 'SHORT-NAME', signal.name)
+                        create_sub_element(signal_port, 'SHORT-NAME', signal_paths[id(signal)].replace('/', '_'))
                         create_sub_element(signal_port, 'COMMUNICATION-DIRECTION', 'OUT')
                 if ecu.name in frame.receivers:
                     frame_port = create_sub_element(ecu_comm_port_instances, 'FRAME-PORT')
@@ -992,7 +1045,7 @@ def dump(dbs, f, **options):
                             else:
                                 signal_port = create_sub_element(ecu_comm_port_instances, 'I-SIGNAL-PORT')
 
-                            create_sub_element(signal_port, 'SHORT-NAME', signal.name)
+                            create_sub_element(signal_port, 'SHORT-NAME', signal_paths[id(signal)].replace('/', '_'))
                             create_sub_element(signal_port, 'COMMUNICATION-DIRECTION', 'IN')
 
             if rec_temp is not None:
