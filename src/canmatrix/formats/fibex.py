@@ -207,7 +207,9 @@ def create_frame_triggering(parent, frame, prefix=""):
     
     # Identifier
     identifier = create_sub_element_fx(frame_triggering, "IDENTIFIER")
-    create_sub_element_fx(identifier, "IDENTIFIER-VALUE", str(frame.arbitration_id.id))
+    identifier_value = create_sub_element_fx(identifier, "IDENTIFIER-VALUE", str(frame.arbitration_id.id))
+    if frame.arbitration_id.extended:
+        identifier_value.set("EXTENDED-ADDRESSING", "true")
     
     # Frame reference
     frame_ref = create_sub_element_fx(frame_triggering, "FRAME-REF")
