@@ -176,8 +176,11 @@ def dump(dbs, f, **_options):
             bus = lxml.etree.Element('Bus')
 
         if not name:
-            (path, ext) = os.path.splitext(f.name)
-            name = path
+            # in-memory files have no name, temporary files have a number as name
+            file_name = getattr(f, "name", None)
+            if isinstance(file_name, (str, bytes)):
+                (path, ext) = os.path.splitext(file_name)
+                name = path
 
         if name:
             bus.set("name", name)
