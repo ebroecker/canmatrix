@@ -127,6 +127,19 @@ def test_decode_compu_method_1():
     assert offset == 17
 
 
+def test_decode_compu_method_with_empty_coefficient():
+    import io
+
+    with open("tests/files/arxml/ARXMLCompuMethod1.arxml", encoding="utf-8") as f:
+        text = f.read()
+    assert "</COMPU-DENOMINATOR>" in text
+    ea = canmatrix.formats.arxml.Earxml()
+    ea.open(io.BytesIO(text.replace("</COMPU-DENOMINATOR>", "<V/></COMPU-DENOMINATOR>").encode("utf-8")))
+    values, factor, offset, unit, const = canmatrix.formats.arxml.decode_compu_method(
+        ea.find("COMPU-METHOD"), ea, decimal.Decimal)
+    assert (factor, offset) == (42, 17)
+
+
 def test_decode_compu_method_ranges():
     """value-to-text rules with ranges (LOWER != UPPER) must not be dropped (#667)."""
     ea = canmatrix.formats.arxml.Earxml()

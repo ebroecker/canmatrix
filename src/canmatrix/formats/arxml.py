@@ -1215,9 +1215,11 @@ def decode_compu_method(compu_method, ea, float_factory, value_ranges=None):
         if rational is not None:
             numerator_parent = ea.get_child(rational, "COMPU-NUMERATOR")
             numerator_vs = ea.get_children(numerator_parent, "V") if numerator_parent is not None else []
+            numerator_vs = [v for v in numerator_vs if v.text]  # some tools write an empty element for a missing value
 
             denominator_parent = ea.get_child(rational, "COMPU-DENOMINATOR")
             denominator_vs = ea.get_children(denominator_parent, "V") if denominator_parent is not None else []
+            denominator_vs = [v for v in denominator_vs if v.text]
 
             try:
                 # Parse coefficients
