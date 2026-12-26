@@ -530,7 +530,7 @@ class CanMatrix(object):
                 max_byte = (maxBit + 7) // 8
                 if frame.is_pdu_container:
                     max_byte *= len(frame.pdus)
-                    for pdu in self.pdus:
+                    for pdu in frame.pdus:
                         max_byte += pdu.size
                 frame.size = max_byte
 

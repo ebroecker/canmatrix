@@ -215,6 +215,14 @@ def test_recalc_dlc(tmpdir, run):
         content = fd.read()
         assert b"testFrame1: 2" in content
 
+def test_recalc_dlc_of_pdu_containers(tmpdir, run):
+    inputFile = str(here / "arxml" / "ARXMLContainerTest.arxml")
+    result = run("--recalcDLC", "force", inputFile, "tmp2.dbc")
+    assert result.ret == 0
+    frame = canmatrix.formats.loadp_flat("tmp2_New_CanCluster.dbc").frame_by_name("Trame4PDUS")
+    # 4 PDUs with 4 bytes of header each and 1 + 2 + 1 + 1 bytes of data
+    assert frame.size == 21
+
 def test_skip_long_dlc(tmpdir, run):
     inputFile = create_dbc_with_special_char()
     result = run("--skipLongDlc", "7", inputFile, "tmp2.dbc")
