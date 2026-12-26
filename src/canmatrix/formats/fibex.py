@@ -420,6 +420,16 @@ class Fe:
         return sorted(result_list, key=lambda element: element.sourceline)
 
 
+def get_physical_limit(fe, compu_method, tag):
+    # type: (Fe, _Element, str) -> typing.Optional[decimal.Decimal]
+    limits = fe.selector(compu_method, "!PHYS-CONSTRS/!" + tag)
+    try:
+        return decimal.Decimal(limits[0].text)
+    except (IndexError, TypeError, decimal.InvalidOperation):
+        # no limit, or an infinite one without a value
+        return None
+
+
 def get_signals_for_pdu(fe, pdu, overall_startbit = 0):
     signals = []
     ecus = []
@@ -443,17 +453,21 @@ def get_signals_for_pdu(fe, pdu, overall_startbit = 0):
         signal_name = fe.sn(signal)
         coding = fe.selector(signal, ">CODING-REF")[0]
         is_signed = False
+        is_float = False
         try:
             basedatatype = fe.selector(coding, "/!CODED-TYPE")[0].attrib[fe.ans + "BASE-DATA-TYPE"]
             if "UINT" in basedatatype:
                 is_signed = False
             elif "INT" in basedatatype:
                 is_signed = True
+            elif "FLOAT" in basedatatype:
+                is_signed = True
+                is_float = True
         except:
             pass
         bit_length = int(fe.selector(coding, "/!BIT-LENGTH")[0].text)
         compu_methods = fe.selector(coding, "/!COMPU-METHOD")
-        sig = Signal(name=signal_name, is_signed=is_signed)
+        sig = Signal(name=signal_name, size=bit_length, is_signed=is_signed, is_float=is_float)
         for compu_method in compu_methods:
             category = fe.selector(compu_method, "/!CATEGORY")
             if len(category) > 0 and category[0].text == "LINEAR":
@@ -464,11 +478,8 @@ def get_signals_for_pdu(fe, pdu, overall_startbit = 0):
                 [offset, factor] = [a / teiler for a in [offset, factor]]
                 sig.offset = offset
                 sig.factor = factor
-                try:
-                    sig.min = decimal.Decimal(fe.selector(compu_method, "!PHYS-CONSTRS!LOWER-LIMIT")[0].text)
-                    sig.max = decimal.Decimal(fe.selector(compu_method, "!PHYS-CONSTRS!UPPER-LIMIT")[0].text)
-                except:
-                    pass
+                sig.set_min(get_physical_limit(fe, compu_method, "LOWER-LIMIT"))
+                sig.set_max(get_physical_limit(fe, compu_method, "UPPER-LIMIT"))
                 unit = fe.selector(compu_method, ">!UNIT-REF")
                 if len(unit) > 0:
                     try:
@@ -488,7 +499,6 @@ def get_signals_for_pdu(fe, pdu, overall_startbit = 0):
             sig.set_startbit(start_bit, bitNumbering=1)
         else:
             sig.start_bit = start_bit
-        sig.size = bit_length
         sig.receivers = list(set(receiver_ecus))
 
         sig.add_comment(fe.get_desc_or_longname(signal))
@@ -1005,15 +1015,17 @@ def dump(db, f, **options):
             create_sub_element_ho(compu_method, "CATEGORY", "LINEAR")
             unit_ref = create_sub_element_ho(compu_method, "UNIT-REF")
             unit_ref.set("ID-REF", "UNIT_" + signal_id)
+            phys_constrs = create_sub_element_ho(compu_method, "PHYS-CONSTRS")
+            scale_constr = create_sub_element_ho(phys_constrs, "SCALE-CONSTR")
+            lower_limit = create_sub_element_ho(scale_constr, "LOWER-LIMIT", str(signal.min))  # Min
+            lower_limit.set("INTERVAL-TYPE", "CLOSED")
+            upper_limit = create_sub_element_ho(scale_constr, "UPPER-LIMIT", str(signal.max))  # Max
+            upper_limit.set("INTERVAL-TYPE", "CLOSED")
             compu_internal_to_phys = create_sub_element_ho(
                 compu_method, "COMPU-INTERNAL-TO-PHYS")
             compu_scales = create_sub_element_ho(
                 compu_internal_to_phys, "COMPU-SCALES")
             compu_scale = create_sub_element_ho(compu_scales, "COMPU-SCALE")
-            lower_limit = create_sub_element_ho(compu_scale, "LOWER-LIMIT", str(signal.min))  # Min
-            lower_limit.set("INTERVAL-TYPE", "CLOSED")
-            upper_limit = create_sub_element_ho(compu_scale, "UPPER-LIMIT", str(signal.max))  # Max
-            upper_limit.set("INTERVAL-TYPE", "CLOSED")
 
             compu_rational_coeffs = create_sub_element_ho(
                 compu_scale, "COMPU-RATIONAL-COEFFS")
