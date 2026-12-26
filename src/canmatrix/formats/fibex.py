@@ -502,6 +502,11 @@ def get_signals_for_pdu(fe, pdu, overall_startbit = 0):
         else:
             sig.start_bit = start_bit
         sig.receivers = list(set(receiver_ecus))
+        for default_value in fe.selector(signal, "/DEFAULT-VALUE"):
+            try:
+                sig.initial_value = sig.raw2phys(decimal.Decimal(default_value.text))
+            except (TypeError, decimal.InvalidOperation):
+                logger.warning("signal %s: default value %s is not a number", signal_name, default_value.text)
 
         sig.add_comment(fe.get_desc_or_longname(signal))
         signals.append(sig)

@@ -266,6 +266,26 @@ def test_fibex_ids_are_unique_and_referenced():
     assert canmatrix.formats.loads_flat(out.getvalue(), "fibex").frames[0].cycle_time == 20
 
 
+def test_fibex_start_value_roundtrip():
+    pytest.importorskip("lxml")
+    db = canmatrix.CanMatrix()
+    frame = canmatrix.Frame("Msg", arbitration_id=canmatrix.ArbitrationId(1), size=8)
+    frame.add_signal(canmatrix.Signal("Temperature", size=8, is_signed=False, factor="0.5", offset=-40,
+                                      initial_value=20))
+    frame.add_signal(canmatrix.Signal("Torque", start_bit=8, size=16, initial_value=-3))
+    frame.add_signal(canmatrix.Signal("Speed", start_bit=32, size=32, is_float=True, initial_value=1.5))
+    db.add_frame(frame)
+    exported = io.BytesIO()
+    canmatrix.formats.dump(db, exported, "fibex")
+
+    loaded = canmatrix.formats.loads_flat(exported.getvalue(), "fibex")
+    assert [signal.initial_value for signal in loaded.frames[0].signals] == [20, -3, 1.5]
+
+    invalid = exported.getvalue().replace(b"DEFAULT-VALUE>120<", b"DEFAULT-VALUE>unknown<")
+    loaded = canmatrix.formats.loads_flat(invalid, "fibex")
+    assert loaded.frames[0].signal_by_name("Temperature").initial_value == 0
+
+
 @pytest.mark.parametrize("extended", [False, True])
 def test_fibex_marks_extended_frame_id(extended):
     pytest.importorskip("lxml")
