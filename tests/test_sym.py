@@ -612,3 +612,53 @@ def test_export_mux_byte_order(mux_definition, signal_definition, data):
     decoded = exported.decode(data)
     assert decoded["MuxTestFrame_MUX"].raw_value == expected["Mux"].raw_value
     assert decoded["Value"].raw_value == expected["Value"].raw_value == 42
+
+
+@pytest.mark.parametrize("text", ("km//h", "see http://example.com", "//"))
+def test_double_slash_in_quotes_is_no_comment(text):
+    matrix = canmatrix.CanMatrix()
+    matrix.add_signal_defines("LongName", "STR")
+    frame = canmatrix.Frame("Frame1", arbitration_id=canmatrix.ArbitrationId(0x10), size=8)
+    signal = canmatrix.Signal("Signal1", size=8, unit=text[:16], comment="the // comment")
+    signal.add_values(0, text)
+    signal.add_values(1, "on")
+    signal.add_attribute("LongName", text)
+    frame.add_signal(signal)
+    matrix.add_frame(frame)
+
+    f = io.BytesIO()
+    canmatrix.formats.sym.dump(matrix, f)
+    f.seek(0)
+    loaded = canmatrix.formats.sym.load(f)
+
+    assert loaded.load_errors == []
+    loaded_signal = loaded.frame_by_name("Frame1").signal_by_name("Signal1")
+    assert loaded_signal.values == {0: text, 1: "on"}
+    assert loaded_signal.unit == text[:16]
+    assert loaded_signal.attributes["LongName"] == text
+    assert loaded_signal.comment == "the // comment"
+
+
+def test_comments_in_enum():
+    sym = io.BytesIO(textwrap.dedent(u'''\
+        FormatVersion=5.0 // Do not edit this line!
+        Title="a file"
+
+        {ENUMS}
+        enum Mode(0="off", // the "default" mode
+          1="see http://example.com", // with a link
+          2="on") // the end
+
+        {SENDRECEIVE}
+
+        [Frame1]
+        ID=010h // a frame
+        DLC=8
+        Var=Signal1 unsigned 0,8 /e:Mode // it's a "signal"
+        ''').encode('utf-8'))
+    matrix = canmatrix.formats.sym.load(sym)
+
+    assert matrix.load_errors == []
+    signal = matrix.frame_by_name("Frame1").signal_by_name("Signal1")
+    assert signal.values == {0: "off", 1: "see http://example.com", 2: "on"}
+    assert signal.comment == 'it\'s a "signal"'

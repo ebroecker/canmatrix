@@ -27,6 +27,7 @@ import collections
 import decimal
 import io
 import logging
+import re
 import sys
 import typing
 from builtins import *
@@ -96,6 +97,19 @@ def format_float(f):  # type: (typing.Any) -> str
     return s.upper()
 
 
+def split_comment(line):
+    # type: (str) -> typing.Tuple[str, str]
+    """Split a line from its comment. A // inside of quotes does not start a comment."""
+    match = re.match(r'((?:[^"/]|"[^"]*"|/(?!/))*)//(.*)', line)
+    if match:
+        return match.group(1).strip(), match.group(2).strip()
+    if line.count('"') % 2 == 1:
+        # a quote is not closed
+        line, _, comment = line.partition('//')
+        return line.strip(), comment.strip()
+    return line.strip(), ""
+
+
 def create_signal(db, signal, enum_name=None):
     # type: (canmatrix.CanMatrix, canmatrix.Signal, typing.Optional[str]) -> str
     output = ""
@@ -123,7 +137,7 @@ def create_signal(db, signal, enum_name=None):
         output += "-h "
     if len(signal.unit) > 0:
         t = signal.unit[0:16]
-        if " " in t:
+        if " " in t or "//" in t:
             format_string = '/u:"%s" '
         else:
             format_string = '/u:%s '
@@ -336,7 +350,7 @@ def get_signal_definitions(text):
         if line.startswith('{'):
             in_signals = line.startswith('{SIGNALS}')
         elif in_signals and line.startswith('Sig='):
-            line, _, comment = line[4:].partition('//')
+            line, comment = split_comment(line[4:])
             try:
                 fields = canmatrix.utils.quote_aware_space_split(line)
                 if fields[1] in TYPE_LENGTHS:
@@ -344,7 +358,7 @@ def get_signal_definitions(text):
             except (IndexError, ValueError):
                 # the frames that use the signal add the load error
                 continue
-            definitions[fields[0]] = (fields[1:], comment.strip())
+            definitions[fields[0]] = (fields[1:], comment)
     return definitions
 
 
@@ -408,7 +422,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 # just ignore headers...
                 continue
             elif mode == Mode.enums:
-                line = line.split('//')[0].strip()
+                line = split_comment(line)[0]
                 if line.lower().startswith('enum'):
                     while not line[5:].strip().endswith(')'):
                         if sys.version_info > (3, 0):  # is there a clean way to to it?
@@ -417,7 +431,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                             next_line = next(f).decode(sym_import_encoding)
                         if next_line == "":
                             raise EOFError("Reached EOF before finding terminator for enum :\"{}\"".format(line))
-                        line += next_line.split('//')[0].strip()
+                        line += split_comment(next_line)[0]
                     temp_array = line[5:].strip().rstrip(')').split('(', 1)
                     val_table_name = temp_array[0]
                     split = canmatrix.utils.quote_aware_comma_split(temp_array[1])
@@ -460,11 +474,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                     index_offset = 1
                     if tmp_mux == "Mux":
                         index_offset = 0
-                    comment = ""
-                    if '//' in line:
-                        split = line.split('//', 1)
-                        comment = split[1].strip()
-                        line = split[0].strip()
+                    line, comment = split_comment(line)
                     line = line.replace('  ', ' "" ')
 
                     temp_array = canmatrix.utils.quote_aware_space_split(line)
