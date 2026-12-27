@@ -438,8 +438,8 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                     temp_array = [s.rstrip(',') for s in split]
                     temp_val_table = {}
                     for entry in filter(None, temp_array):
-                        temp_val_table[entry.split('=')[0].strip()] = entry.split('=')[
-                            1].replace('"', '').strip()
+                        value, _, value_name = entry.partition('=')
+                        temp_val_table[value.strip()] = value_name.replace('"', '').strip()
                     db.add_value_table(val_table_name, temp_val_table)
 
             elif mode in {Mode.send, Mode.sendReceive, Mode.receive}:
