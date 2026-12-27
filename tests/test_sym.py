@@ -583,6 +583,25 @@ def test_mux_motorola_flag(separator):
     assert decoded["Value"].raw_value == 42
 
 
+@pytest.mark.parametrize("value_name", ("U=0V", "mode = 1", "=", "a==b"))
+def test_equals_sign_in_value_name(value_name):
+    matrix = canmatrix.CanMatrix()
+    frame = canmatrix.Frame("Frame1", arbitration_id=canmatrix.ArbitrationId(0x10), size=8)
+    signal = canmatrix.Signal("Signal1", size=8)
+    signal.add_values(0, value_name)
+    signal.add_values(1, "on")
+    frame.add_signal(signal)
+    matrix.add_frame(frame)
+
+    f = io.BytesIO()
+    canmatrix.formats.sym.dump(matrix, f)
+    f.seek(0)
+    loaded = canmatrix.formats.sym.load(f)
+
+    assert loaded.load_errors == []
+    assert loaded.frame_by_name("Frame1").signal_by_name("Signal1").values == {0: value_name, 1: "on"}
+
+
 @pytest.mark.parametrize(
     'mux_definition,signal_definition,data',
     (
