@@ -1934,12 +1934,14 @@ def get_frame_from_container_ipdu(pdu, target_frame, ea, float_factory, headers_
         mux_size = header_type_params[header_type]
         target_frame.add_signal(
             Signal(
-                start_bit=0, size=mux_size[0], name="Header_ID", is_little_endian=headers_are_littleendian
+                start_bit=0, size=mux_size[0], name="Header_ID", is_little_endian=headers_are_littleendian,
+                is_signed=False
             )
         )
         target_frame.add_signal(
             Signal(
-                start_bit=mux_size[0], size=mux_size[1], name="Header_DLC", is_little_endian=headers_are_littleendian
+                start_bit=mux_size[0], size=mux_size[1], name="Header_DLC", is_little_endian=headers_are_littleendian,
+                is_signed=False
             )
         )
     ipdus_refs = []
