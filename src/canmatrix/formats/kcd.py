@@ -109,7 +109,10 @@ def create_signal(signal, node_list, type_enums, tag='Signal'):
     # out the KCD defaults (min 0, max 1) when that gives the same value.
     if float(signal.min) != 0 or float(signal.calc_min()) != 0:
         value.set('min', _format_number(signal.min, bound=True))
-    if float(signal.max) != 0 and (float(signal.max) != 1 or float(signal.calc_max()) != 1):
+    # Keep omitting an unspecified [0, 0] range, but preserve an explicit
+    # upper bound of zero when the range starts below zero.
+    if ((float(signal.max) != 0 or float(signal.min) < 0)
+            and (float(signal.max) != 1 or float(signal.calc_max()) != 1)):
         value.set('max', _format_number(signal.max, bound=True))
     if len(signal.unit) > 0:
         value.set('unit', signal.unit)
