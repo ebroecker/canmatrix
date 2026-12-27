@@ -246,6 +246,23 @@ def test_dump_to_file_object_without_name(export_type, file_factory):
         assert b"Msg" in out.read()
 
 
+def test_kcd_bus_name(tmp_path):
+    matrix = canmatrix.CanMatrix()
+    matrix.add_frame(canmatrix.Frame("Msg", arbitration_id=0x123, size=8))
+    canmatrix.formats.dumpp({"": matrix}, str(tmp_path / "body.kcd"))
+
+    clusters = canmatrix.formats.loadp(str(tmp_path / "body.kcd"))
+    assert list(clusters) == ["body"]
+    # the name of the bus becomes a part of the file name
+    canmatrix.formats.dumpp(clusters, str(tmp_path / "out.dbc"))
+    assert (tmp_path / "out_body.dbc").exists()
+
+    # the attribute is required, also without a file name
+    out = io.BytesIO()
+    canmatrix.formats.dump(matrix, out, "kcd")
+    assert b'<Bus name="Bus"' in out.getvalue()
+
+
 def test_fibex_ids_are_unique_and_referenced():
     lxml_etree = pytest.importorskip("lxml.etree")
     db = canmatrix.CanMatrix()
