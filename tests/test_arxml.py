@@ -168,6 +168,64 @@ def test_signal_group_system_name():
     assert b"/Signal/SIGGRP_system" in text
 
 
+def test_signal_group_with_e2e_protection():
+    import io
+
+    db = canmatrix.CanMatrix()
+    frame = canmatrix.Frame("Info", arbitration_id=canmatrix.ArbitrationId(1), size=8)
+    frame.add_signal(canmatrix.Signal("Counter", size=8, is_signed=False))
+    frame.add_signal_group("Group", 1, ["Counter"])
+    db.add_frame(frame)
+    out = io.BytesIO()
+    canmatrix.formats.dump({"": db}, out, "arxml")
+    group = """<TRANSFORMATION-TECHNOLOGY>
+      <SHORT-NAME>E2E</SHORT-NAME>
+      <TRANSFORMATION-DESCRIPTIONS><END-TO-END-TRANSFORMATION-DESCRIPTION>
+        <PROFILE-NAME>PROFILE_02</PROFILE-NAME>
+      </END-TO-END-TRANSFORMATION-DESCRIPTION></TRANSFORMATION-DESCRIPTIONS>
+    </TRANSFORMATION-TECHNOLOGY>
+    <I-SIGNAL-GROUP>
+      <SHORT-NAME>Protected</SHORT-NAME>
+      <I-SIGNAL-REFS><I-SIGNAL-REF DEST="I-SIGNAL">/ISignal/Counter</I-SIGNAL-REF></I-SIGNAL-REFS>
+      <TRANSFORMATION-I-SIGNAL-PROPSS><END-TO-END-TRANSFORMATION-I-SIGNAL-PROPS>
+        <TRANSFORMER-REF DEST="TRANSFORMATION-TECHNOLOGY">/ISignal/E2E</TRANSFORMER-REF>
+        <DATA-IDS><DATA-ID>123</DATA-ID><DATA-ID>124</DATA-ID></DATA-IDS>
+        <DATA-LENGTH>64</DATA-LENGTH>
+      </END-TO-END-TRANSFORMATION-I-SIGNAL-PROPS></TRANSFORMATION-I-SIGNAL-PROPSS>
+    </I-SIGNAL-GROUP>"""
+    text = out.getvalue().decode().replace("<I-SIGNAL>", group + "<I-SIGNAL>", 1).replace(
+        '<SIGNAL-REF DEST="I-SIGNAL">/ISignal/Group</SIGNAL-REF>',
+        '<I-SIGNAL-GROUP-REF DEST="I-SIGNAL-GROUP">/ISignal/Protected</I-SIGNAL-GROUP-REF>')
+
+    signal_group, = canmatrix.formats.loads_flat(text.encode(), "arxml").frames[0].signalGroups
+
+    assert signal_group.name == "Protected"
+    assert [signal.name for signal in signal_group] == ["Counter"]
+    properties = signal_group.e2e_properties
+    assert (properties.profile, properties.data_ids, properties.data_length) == ("PROFILE_02", [123, 124], 64)
+
+
+def test_signal_group_of_contained_pdu():
+    path = os.path.join(os.path.dirname(__file__), "files", "arxml", "ARXMLContainerTest.arxml")
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    package = "/VectorAutosarExplorerGeneratedObjects/I_SIGNALS/"
+    group = """<I-SIGNAL-GROUP>
+      <SHORT-NAME>Group</SHORT-NAME>
+      <I-SIGNAL-REFS><I-SIGNAL-REF DEST="I-SIGNAL">{}PDU_Contained_1_Signal1</I-SIGNAL-REF></I-SIGNAL-REFS>
+    </I-SIGNAL-GROUP>""".format(package)
+    last_mapping = "<START-POSITION>31</START-POSITION>\n                </I-SIGNAL-TO-I-PDU-MAPPING>"
+    text = text.replace(last_mapping, last_mapping + """<I-SIGNAL-TO-I-PDU-MAPPING>
+      <SHORT-NAME>GroupMapping</SHORT-NAME>
+      <I-SIGNAL-GROUP-REF DEST="I-SIGNAL-GROUP">{}Group</I-SIGNAL-GROUP-REF>
+    </I-SIGNAL-TO-I-PDU-MAPPING>""".format(package), 1).replace("<I-SIGNAL>", group + "<I-SIGNAL>", 1)
+
+    pdu = canmatrix.formats.loads(text.encode("utf-8"), "arxml")["New_CanCluster"].frames[0].pdus[0]
+
+    assert [(g.name, [signal.name for signal in g]) for g in pdu.signalGroups] == [
+        ("Group", ["PDU_Contained_1_Signal1"])]
+
+
 def test_decode_compu_method_1():
     test_file = "tests/files/arxml/ARXMLCompuMethod1.arxml"
     ea = canmatrix.formats.arxml.Earxml()
