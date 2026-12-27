@@ -129,6 +129,29 @@ def test_kcd_fd_roundtrip():
     assert [(frame.name, frame.size, frame.is_fd) for frame in matrix.frames] == [("Fd", 64, True), ("Classic", 8, False)]
 
 
+def test_kcd_value_type_whitespace():
+    matrix = canmatrix.formats.loads_flat(b"""
+        <NetworkDefinition xmlns="http://kayak.2codeornot2code.org/1.0">
+          <Document name="Example"/>
+          <Bus name="Bench">
+            <Message id="0x001" name="Sample" length="5">
+              <Signal name="Counter" offset="0" length="8">
+                <Value type=" unsigned " unit=" ticks "/>
+              </Signal>
+              <Signal name="Speed" offset="8" length="32">
+                <Value type="single&#x9;"/>
+              </Signal>
+            </Message>
+          </Bus>
+        </NetworkDefinition>
+    """, "kcd")
+    frame = matrix.frames[0]
+    decoded = frame.decode(bytes.fromhex("ff 00 00 80 3f"))
+    assert decoded["Counter"].raw_value == 255
+    assert decoded["Speed"].raw_value == 1.0
+    assert frame.signal_by_name("Counter").unit == " ticks "
+
+
 def test_kcd_auto_message_length():
     matrix = canmatrix.formats.loads_flat(b'''
         <NetworkDefinition xmlns="http://kayak.2codeornot2code.org/1.0">
