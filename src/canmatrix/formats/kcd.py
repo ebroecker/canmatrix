@@ -275,7 +275,8 @@ def parse_signal(signal, mux, namespace, nodelist, float_factory):
     values = signal.find('./' + namespace + 'Value')
     if values is not None:
         if 'type' in values.attrib:
-            valuetype = values.get('type')
+            # The KCD schema defines type as an XML token.
+            valuetype = values.attrib['type'].strip(' \t\r\n')
             if valuetype == "single" or valuetype == "double":
                 is_float = True
             elif valuetype == "unsigned":
