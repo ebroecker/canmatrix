@@ -169,6 +169,8 @@ class Earxml:
         return self.sn_cache.get(element, "")
 
     def follow_ref(self, start_element, element_name):
+        if start_element is None:  # find() would search the whole document
+            return None
         ref_element = self.find(element_name, start_element)
         if ref_element is None:
             return None
@@ -1680,7 +1682,8 @@ def get_frame_from_multiplexed_ipdu(pdu, target_frame, multiplex_translation, ea
     selector_len = ea.get_child(pdu, "SELECTOR-FIELD-LENGTH")
     selector_start = ea.get_child(pdu, "SELECTOR-FIELD-START-POSITION")
 
-    is_little_endian = ar_byteorder_is_little(selector_byte_order.text)
+    # the byte order is optional
+    is_little_endian = selector_byte_order is None or ar_byteorder_is_little(selector_byte_order.text)
 
     is_signed = False  # unsigned
     multiplexor = Signal(
@@ -1688,15 +1691,18 @@ def get_frame_from_multiplexed_ipdu(pdu, target_frame, multiplex_translation, ea
         start_bit=int(selector_start.text, 0),
         size=int(selector_len.text, 0),
         is_little_endian=is_little_endian,
+        is_signed=is_signed,
         multiplex="Multiplexor")
+    if not is_little_endian:
+        # the start position of a big endian field is its MSB in arxml
+        multiplexor.set_startbit(int(selector_start.text, 0), bitNumbering=1)
 
     multiplexor.initial_value = 0
     target_frame.add_signal(multiplexor)
     static_part = ea.get_child(pdu, "STATIC-PART")
     ipdu = ea.follow_ref(static_part, "I-PDU-REF")
     if ipdu is not None:
-        pdu_sig_mappings = ea.get_child(ipdu, "SIGNAL-TO-PDU-MAPPINGS")
-        pdu_sig_mapping = ea.get_children(pdu_sig_mappings, "I-SIGNAL-TO-I-PDU-MAPPING")
+        pdu_sig_mapping = ea.selector(ipdu, "//I-SIGNAL-TO-I-PDU-MAPPING")
         get_signals(pdu_sig_mapping, target_frame, ea, None, float_factory,
                     generated_update_bits_init_to_1=generated_update_bits_init_to_1)
         multiplex_translation[ea.get_element_name(ipdu)] = ea.get_element_name(pdu)
@@ -1714,10 +1720,8 @@ def get_frame_from_multiplexed_ipdu(pdu, target_frame, multiplex_translation, ea
         ipdu = ea.follow_ref(alternative, "I-PDU-REF")
         multiplex_translation[ea.get_element_name(ipdu)] = ea.get_element_name(pdu)
         if ipdu is not None:
-            pdu_sig_mappings = ea.get_child(ipdu, "SIGNAL-TO-PDU-MAPPINGS")
-            pdu_sig_mapping = ea.get_children(pdu_sig_mappings, "I-SIGNAL-TO-I-PDU-MAPPING")
-
-            get_signals(pdu_sig_mapping, target_frame, ea, selector_id.text, float_factory,
+            pdu_sig_mapping = ea.selector(ipdu, "//I-SIGNAL-TO-I-PDU-MAPPING")
+            get_signals(pdu_sig_mapping, target_frame, ea, int(selector_id.text, 0), float_factory,
                         generated_update_bits_init_to_1=generated_update_bits_init_to_1)
 
 
