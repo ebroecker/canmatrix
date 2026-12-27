@@ -87,6 +87,12 @@ def encode_define(name, define):  # type: (str, Define) -> str
     return '"' + name + '",' + define.definition.replace(' ', ',') + ',' + default_val + '\n'
 
 
+def decode_comment(text):  # type: (str) -> str
+    # remove only the surrounding quotes and the semicolon, the comment can end with these characters too
+    match = re.match(r'\s*"(.*)"\s*;?$', text)
+    return match.group(1) if match else text.strip('";')
+
+
 def _arbitration_id(frame_id, frame_format):  # type: (str, typing.Optional[str]) -> ArbitrationId
     # dbf writes the plain id and marks extended frames with frame format 'X'
     compound_id = int(frame_id)
@@ -145,7 +151,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
             else:
                 # the name can contain spaces, the comment starts with a quote
                 (bo_id, tem_s, signal_name, comment) = re.match(r'(\S+) (\S+) ([^"]+) (.*)', line).groups()
-                comment = comment.strip('";')
+                comment = decode_comment(comment)
                 db.frame_by_id(_arbitration_id(bo_id, tem_s)).signal_by_name(
                     signal_name).add_comment(comment)
 
@@ -155,7 +161,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 mode = ''
             else:
                 (bu_name, comment) = line.split(' ', 1)
-                comment = comment.strip('";')
+                comment = decode_comment(comment)
                 db.ecu_by_name(bu_name).add_comment(comment)
 
         if mode == 'FrameDescription':
@@ -164,7 +170,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 mode = ''
             else:
                 (bo_id, tem_s, comment) = line.split(' ', 2)
-                comment = comment.strip('";')
+                comment = decode_comment(comment)
                 frame = db.frame_by_id(_arbitration_id(bo_id, tem_s))
                 if frame:
                     frame.add_comment(comment)

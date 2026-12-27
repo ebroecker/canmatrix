@@ -6,6 +6,7 @@ import pytest
 
 from canmatrix._canmatrix import CanMatrix
 from canmatrix.ArbitrationId import ArbitrationId
+from canmatrix.Ecu import Ecu
 from canmatrix.Frame import Frame
 from canmatrix.Signal import Signal
 
@@ -391,3 +392,28 @@ def test_signal_min_max_needs_more_than_15_digits_round_trip(max_value):
     # no tolerance when factor is 1, so '{:.15g}' (0.3, 1.84467440737096e+19) is not good enough
     min_loaded, max_loaded = _dbf_round_trip_min_max(1, 0, max_value, size=64)
     assert (min_loaded, float(max_loaded)) == (0, max_value)
+
+
+@pytest.mark.parametrize("comment", ['set to "on"', '"on" is set', "in km/h;", 'the "fast" mode', "plain", '"', ""])
+def test_quotes_and_semicolon_in_comments(comment):
+    db = CanMatrix()
+    db.add_ecu(Ecu("ecu"))
+    db.ecus[0].add_comment(comment)
+    frame = Frame("frame", arbitration_id=ArbitrationId(id=0x123), size=8, comment=comment)
+    frame.add_signal(Signal("sig", size=8, comment=comment))
+    db.add_frame(frame)
+
+    outdbf = io.BytesIO()
+    canmatrix.formats.dump(db, outdbf, "dbf")
+    db2 = canmatrix.formats.load_flat(io.BytesIO(outdbf.getvalue()), "dbf")
+
+    assert db2.ecus[0].comment == comment
+    assert db2.frames[0].comment == comment
+    assert db2.frames[0].signal_by_name("sig").comment == comment
+
+
+@pytest.mark.parametrize("text, comment", [('"a comment";', "a comment"), ('"a comment"', "a comment"),
+                                           ('"a comment" ;', "a comment"), (' "a comment";', "a comment"),
+                                           ("a comment;", "a comment")])
+def test_decode_comment(text, comment):
+    assert canmatrix.formats.dbf.decode_comment(text) == comment
