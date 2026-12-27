@@ -113,6 +113,9 @@ def write_excel_line(worksheet, row, col, row_array, style):
 
 def dump(db, file, **options):
     # type: (canmatrix.CanMatrix, typing.IO, **typing.Any) -> None
+    from canmatrix.formats import _validate_multiplex_export
+    _validate_multiplex_export(db, "xls", options)
+
     head_top = ['ID', 'Frame Name', 'Cycle Time [ms]', 'Launch Type', 'Launch Parameter', 'Signal Byte No.',
                 'Signal Bit No.', 'Signal Name', 'Signal Function', 'Signal Length [Bit]', 'Signal Default',
                 ' Signal Not Available', 'Byteorder']

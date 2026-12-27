@@ -50,6 +50,7 @@ from canmatrix.FloatFactory import FloatFactory
 from canmatrix.Frame import Frame
 from canmatrix.Pdu import Pdu
 from canmatrix.Signal import Signal
+from canmatrix.exceptions import UnsupportedMultiplexError
 
 logger = logging.getLogger(__name__)
 
@@ -412,8 +413,6 @@ def get_signal_paths(dbs):
     used = set()  # type: typing.Set[str]
     for db in dbs.values():
         for frame in db.frames:
-            if frame.is_complex_multiplexed:
-                continue
             for item in itertools.chain(frame.signals, frame.signalGroups):
                 path = item.name
                 package = "FRAME_" + frame.name
@@ -485,9 +484,299 @@ def get_base_type_of_signal(signal):
     return create_type, size
 
 
+_MAX_MULTIPLEX_ALTERNATIVES = 65536
+
+
+def _unsupported_multiplex(frame, reason):
+    return UnsupportedMultiplexError(
+        "ARXML cannot represent multiplexing in frame {} without loss: {}".format(
+            frame.name, reason))
+
+
+def _prepare_multiplex_export(frame):
+    """Validate and index the subset of the multiplex model representable in ARXML."""
+    has_multiplexing = frame.is_complex_multiplexed or any(
+        signal.is_multiplexer or signal.mux_val is not None or signal.get_multiplexer_conditions()
+        for signal in frame.signals
+    )
+    if not has_multiplexing:
+        return None
+    if frame.is_complex_multiplexed and not any(
+            signal.is_multiplexer or signal.get_multiplexer_conditions() for signal in frame.signals):
+        raise _unsupported_multiplex(frame, "the complex-multiplexed flag has no selector relationships")
+    if frame.signalGroups:
+        raise _unsupported_multiplex(frame, "signal groups combined with multiplexing are not supported")
+    if frame.pdus:
+        raise _unsupported_multiplex(frame, "PDU containers combined with multiplexing are not supported")
+
+    frame.validate_multiplexing()
+    index = frame._multiplex_index()
+    conditions = index["conditions"]
+    children = index["children"]
+    for signal in frame.signals:
+        if len(conditions[id(signal)]) > 1:
+            raise _unsupported_multiplex(
+                frame, "signal {} has multi-parent AND conditions".format(signal.name))
+    for selector in index["selectors"]:
+        if selector.is_float or selector.is_signed:
+            raise _unsupported_multiplex(
+                frame, "selector {} must be an unsigned integer".format(selector.name))
+        if selector.size <= 0:
+            raise _unsupported_multiplex(frame, "selector {} has no bits".format(selector.name))
+        if selector.size > 64:
+            raise _unsupported_multiplex(frame, "selector {} is wider than 64 bits".format(selector.name))
+
+    alternatives = {}
+    alternative_count = 0
+    for selector in index["selectors"]:
+        maximum = (1 << selector.size) - 1
+        by_value = {}
+        for child in children.get(selector.name, []):
+            condition = conditions[id(child)][0]
+            for minimum, maximum_in_range in condition.value_ranges:
+                if minimum < 0 or maximum_in_range > maximum:
+                    raise _unsupported_multiplex(
+                        frame,
+                        "values {}-{} for signal {} exceed selector {} raw range 0-{}".format(
+                            minimum, maximum_in_range, child.name, selector.name, maximum))
+                for value in range(minimum, maximum_in_range + 1):
+                    by_value.setdefault(value, [])
+                    if child not in by_value[value]:
+                        by_value[value].append(child)
+        for value, active_children in by_value.items():
+            nested_selectors = [signal for signal in active_children if signal.is_multiplexer]
+            if len(nested_selectors) > 1:
+                raise _unsupported_multiplex(
+                    frame,
+                    "selector value {} of {} activates multiple nested selectors".format(
+                        value, selector.name))
+        alternatives[selector.name] = sorted(by_value.items())
+        alternative_count += len(by_value)
+        if alternative_count > _MAX_MULTIPLEX_ALTERNATIVES:
+            raise _unsupported_multiplex(
+                frame, "more than {} expanded selector values".format(_MAX_MULTIPLEX_ALTERNATIVES))
+
+    roots = index["roots"]
+    static_signals = [signal for signal in children[None] if not signal.is_multiplexer]
+    plan = {
+        "index": index,
+        "alternatives": alternatives,
+        "serial": 0,
+        "top_level": [],
+    }
+    if len(roots) == 1:
+        plan["top_level"].append({
+            "name": "PDU_{}".format(frame.name),
+            "selector": roots[0],
+            "signals": [],
+            "static_signals": static_signals,
+            "start": 0,
+            "length": frame.size,
+        })
+        return plan
+
+    def descendant_signals(root):
+        result = [root]
+        queue = [root]
+        while queue:
+            parent = queue.pop(0)
+            for child in children.get(parent.name, []):
+                result.append(child)
+                if child.is_multiplexer:
+                    queue.append(child)
+        return result
+
+    groups = [(root, descendant_signals(root)) for root in roots]
+    if static_signals:
+        groups.append((None, static_signals))
+    layout = frame.get_frame_layout()
+    occupied_bytes = []
+    for root, signals in groups:
+        signal_ids = {id(signal) for signal in signals}
+        bits = [bit for bit, bit_signals in enumerate(layout)
+                if any(id(signal) in signal_ids for signal in bit_signals)]
+        if not bits:
+            raise _unsupported_multiplex(frame, "a root selector or static group occupies no bits")
+        first_byte = min(bits) // 8
+        end_byte = max(bits) // 8 + 1
+        occupied_bytes.append((first_byte, end_byte, root, signals))
+    occupied_bytes.sort(key=lambda item: item[0])
+    for previous, current in zip(occupied_bytes, occupied_bytes[1:]):
+        if current[0] < previous[1]:
+            raise _unsupported_multiplex(
+                frame,
+                "independent roots and static signals must occupy disjoint whole bytes; "
+                "{} and {} share byte {}".format(
+                    previous[2].name if previous[2] is not None else "static signals",
+                    current[2].name if current[2] is not None else "static signals",
+                    current[0]))
+    for first_byte, end_byte, root, signals in occupied_bytes:
+        plan["top_level"].append({
+            "name": "PDU_{}_{}".format(frame.name, root.name if root is not None else "Static"),
+            "selector": root,
+            "signals": signals if root is None else [],
+            "static_signals": [],
+            "start": first_byte * 8,
+            "length": end_byte - first_byte,
+        })
+    return plan
+
+
+def _prepare_multiplex_exports(dbs):
+    plans = {}
+    for db in dbs.values():
+        for frame in db.frames:
+            plan = _prepare_multiplex_export(frame)
+            if plan is not None:
+                plans[id(frame)] = plan
+    return plans
+
+
+def _new_multiplex_pdu_name(frame, plan, role):
+    plan["serial"] += 1
+    return "PDU_{}_{}_{}".format(frame.name, role, plan["serial"])
+
+
+def _create_pdu_shell(elements, name, length, ar_version, multiplexed=False):
+    if multiplexed:
+        pdu = create_sub_element(elements, 'MULTIPLEXED-I-PDU')
+    elif ar_version[0] == "3":
+        pdu = create_sub_element(elements, 'SIGNAL-I-PDU')
+    else:
+        pdu = create_sub_element(elements, 'I-SIGNAL-I-PDU')
+    create_sub_element(pdu, 'SHORT-NAME', name)
+    create_sub_element(pdu, 'LENGTH', str(length * 8 if ar_version[0] == "3" else length))
+    return pdu
+
+
+def _create_signal_to_pdu_mapping(parent, signal, signal_paths, ar_version, start_offset=0):
+    signal_to_pdu_mapping = create_sub_element(parent, 'I-SIGNAL-TO-I-PDU-MAPPING')
+    create_sub_element(signal_to_pdu_mapping, 'SHORT-NAME', signal.name)
+    if ar_version[0] == "3":
+        if signal.is_little_endian:
+            create_sub_element(signal_to_pdu_mapping, 'PACKING-BYTE-ORDER', 'MOST-SIGNIFICANT-BYTE-LAST')
+        else:
+            create_sub_element(signal_to_pdu_mapping, 'PACKING-BYTE-ORDER', 'MOST-SIGNIFICANT-BYTE-FIRST')
+        signal_ref = create_sub_element(signal_to_pdu_mapping, 'SIGNAL-REF')
+    else:
+        signal_ref = create_sub_element(signal_to_pdu_mapping, 'I-SIGNAL-REF')
+        if signal.is_little_endian:
+            create_sub_element(signal_to_pdu_mapping, 'PACKING-BYTE-ORDER', 'MOST-SIGNIFICANT-BYTE-LAST')
+        else:
+            create_sub_element(signal_to_pdu_mapping, 'PACKING-BYTE-ORDER', 'MOST-SIGNIFICANT-BYTE-FIRST')
+    signal_ref.text = "/ISignal/{0}".format(signal_paths[id(signal)])
+    signal_ref.set('DEST', 'I-SIGNAL')
+    start_position = signal.get_startbit(bit_numbering=1) - start_offset
+    if start_position < 0:
+        raise ValueError("Signal {} starts before its containing PDU".format(signal.name))
+    create_sub_element(signal_to_pdu_mapping, 'START-POSITION', str(start_position))
+    return signal_to_pdu_mapping
+
+
+def _write_plain_multiplex_pdu(elements, frame, plan, top_level, name, signals,
+                               signal_paths, ar_version):
+    pdu = _create_pdu_shell(elements, name, top_level["length"], ar_version)
+    mappings = create_sub_element(
+        pdu, 'SIGNAL-TO-PDU-MAPPINGS' if ar_version[0] == "3" else 'I-SIGNAL-TO-PDU-MAPPINGS')
+    for signal in signals:
+        _create_signal_to_pdu_mapping(mappings, signal, signal_paths, ar_version, top_level["start"])
+    return pdu
+
+
+def _write_multiplexed_pdu(elements, frame, plan, top_level, selector, name, static_signals,
+                           signal_paths, ar_version):
+    pdu = _create_pdu_shell(elements, name, top_level["length"], ar_version, multiplexed=True)
+    selector_alternatives = plan["alternatives"].get(selector.name, [])
+    if selector_alternatives:
+        dynamic_parts = create_sub_element(pdu, 'DYNAMIC-PARTS')
+        dynamic_part = create_sub_element(dynamic_parts, 'DYNAMIC-PART')
+        dynamic_alternatives = create_sub_element(dynamic_part, 'DYNAMIC-PART-ALTERNATIVES')
+        for value, active_children in selector_alternatives:
+            nested_selectors = [signal for signal in active_children if signal.is_multiplexer]
+            regular_signals = [signal for signal in active_children if not signal.is_multiplexer]
+            if nested_selectors:
+                nested_selector = nested_selectors[0]
+                alternative_name = _new_multiplex_pdu_name(frame, plan, nested_selector.name)
+                _write_multiplexed_pdu(
+                    elements, frame, plan, top_level, nested_selector, alternative_name,
+                    regular_signals, signal_paths, ar_version)
+                dest = 'MULTIPLEXED-I-PDU'
+            else:
+                alternative_name = _new_multiplex_pdu_name(frame, plan, "Alternative")
+                _write_plain_multiplex_pdu(
+                    elements, frame, plan, top_level, alternative_name, regular_signals,
+                    signal_paths, ar_version)
+                dest = 'SIGNAL-I-PDU' if ar_version[0] == "3" else 'I-SIGNAL-I-PDU'
+            alternative = create_sub_element(dynamic_alternatives, 'DYNAMIC-PART-ALTERNATIVE')
+            create_sub_element(
+                alternative, 'I-PDU-REF', text="/PDU/{}".format(alternative_name), dest=dest)
+            create_sub_element(alternative, 'SELECTOR-FIELD-CODE', str(value))
+
+    # AUTOSAR orders the selector field after dynamic parts and before static parts.
+    create_sub_element(
+        pdu, 'SELECTOR-FIELD-BYTE-ORDER',
+        'MOST-SIGNIFICANT-BYTE-LAST' if selector.is_little_endian else 'MOST-SIGNIFICANT-BYTE-FIRST')
+    create_sub_element(pdu, 'SELECTOR-FIELD-LENGTH', str(selector.size))
+    selector_start = selector.get_startbit(bit_numbering=1) - top_level["start"]
+    if selector_start < 0:
+        raise _unsupported_multiplex(frame, "selector {} starts before its containing PDU".format(selector.name))
+    create_sub_element(pdu, 'SELECTOR-FIELD-START-POSITION', str(selector_start))
+
+    all_static_signals = [selector] + [signal for signal in static_signals if signal is not selector]
+    if all_static_signals:
+        static_name = _new_multiplex_pdu_name(frame, plan, "Static")
+        _write_plain_multiplex_pdu(
+            elements, frame, plan, top_level, static_name, all_static_signals, signal_paths, ar_version)
+        static_parts = create_sub_element(pdu, 'STATIC-PARTS')
+        static_part = create_sub_element(static_parts, 'STATIC-PART')
+        create_sub_element(
+            static_part, 'I-PDU-REF',
+            text="/PDU/{}".format(static_name),
+            dest='SIGNAL-I-PDU' if ar_version[0] == "3" else 'I-SIGNAL-I-PDU')
+    return pdu
+
+
+def _write_multiplex_frame_pdus(elements, frame, plan, signal_paths, ar_version):
+    for top_level in plan["top_level"]:
+        if top_level["selector"] is None:
+            _write_plain_multiplex_pdu(
+                elements, frame, plan, top_level, top_level["name"], top_level["signals"],
+                signal_paths, ar_version)
+        else:
+            _write_multiplexed_pdu(
+                elements, frame, plan, top_level, top_level["selector"], top_level["name"],
+                top_level["static_signals"], signal_paths, ar_version)
+
+
+def _multiplex_pdu_dest(top_level, ar_version):
+    if top_level["selector"] is not None:
+        return 'MULTIPLEXED-I-PDU'
+    return 'SIGNAL-I-PDU' if ar_version[0] == "3" else 'I-SIGNAL-I-PDU'
+
+
+def _frame_pdu_triggering_targets(frame, plan, ar_version):
+    if plan is None:
+        return [(
+            "IPDUTRIGG_{0}".format(frame.name),
+            "PDU_{0}".format(frame.name),
+            'SIGNAL-I-PDU' if ar_version[0] == "3" else 'I-SIGNAL-I-PDU',
+        )]
+    targets = []
+    multiple = len(plan["top_level"]) > 1
+    for top_level in plan["top_level"]:
+        if multiple:
+            suffix = (top_level["selector"].name if top_level["selector"] is not None else "Static")
+            triggering_name = "IPDUTRIGG_{}_{}".format(frame.name, suffix)
+        else:
+            triggering_name = "IPDUTRIGG_{0}".format(frame.name)
+        targets.append((triggering_name, top_level["name"], _multiplex_pdu_dest(top_level, ar_version)))
+    return targets
+
+
 def dump(dbs, f, **options):
     # type: (typing.Mapping[str, CanMatrix], typing.IO, **str) -> None
     ar_version = options.get("arVersion", "4.1.0")
+    multiplex_plans = _prepare_multiplex_exports(dbs)
 
     for name in dbs:
         db = dbs[name]
@@ -553,9 +842,6 @@ def dump(dbs, f, **options):
             create_sub_element(physical_channel, 'SHORT-NAME', 'CAN')
             frame_triggering = create_sub_element(physical_channel, 'FRAME-TRIGGERINGS')
         for frame in db.frames:
-            if frame.is_complex_multiplexed:
-                logger.error("Export complex multiplexers is not supported - ignoring frame %s", frame.name)
-                continue
             can_frame_triggering = create_sub_element(frame_triggering, 'CAN-FRAME-TRIGGERING')
             create_sub_element(can_frame_triggering, 'SHORT-NAME', frame.name)
             frame_port_refs = create_sub_element(can_frame_triggering, 'FRAME-PORT-REFS')
@@ -566,19 +852,25 @@ def dump(dbs, f, **options):
                 frame_port_ref = create_sub_element(frame_port_refs, 'FRAME-PORT-REF', dest='FRAME-PORT',
                                                     text="/ECU/{0}/CN_{0}/{1}".format(rec, frame.name))
             frame_ref = create_sub_element(can_frame_triggering, 'FRAME-REF')
+            triggering_targets = _frame_pdu_triggering_targets(
+                frame, multiplex_plans.get(id(frame)), ar_version)
             if ar_version[0] == "3":
                 frame_ref.set('DEST', 'FRAME')
                 frame_ref.text = "/Frame/FRAME_{0}".format(frame.name)
                 pdu_triggering_refs = create_sub_element(can_frame_triggering, 'I-PDU-TRIGGERING-REFS')
-                pdu_triggering_ref = create_sub_element(pdu_triggering_refs, 'I-PDU-TRIGGERING-REF',
-                                                        dest='I-PDU-TRIGGERING')
+                for triggering_name, _, _ in triggering_targets:
+                    create_sub_element(pdu_triggering_refs, 'I-PDU-TRIGGERING-REF',
+                                       dest='I-PDU-TRIGGERING', text="/Cluster/CAN/{}".format(triggering_name))
             else:
                 frame_ref.set('DEST', 'CAN-FRAME')
                 frame_ref.text = "/CanFrame/FRAME_{0}".format(frame.name)
                 pdu_triggering = create_sub_element(can_frame_triggering, 'PDU-TRIGGERINGS')
-                pdu_triggering_ref_conditional = create_sub_element(pdu_triggering, 'PDU-TRIGGERING-REF-CONDITIONAL')
-                pdu_triggering_ref = create_sub_element(pdu_triggering_ref_conditional, 'PDU-TRIGGERING-REF',
-                                                        dest='PDU-TRIGGERING')
+                for triggering_name, _, _ in triggering_targets:
+                    pdu_triggering_ref_conditional = create_sub_element(
+                        pdu_triggering, 'PDU-TRIGGERING-REF-CONDITIONAL')
+                    create_sub_element(
+                        pdu_triggering_ref_conditional, 'PDU-TRIGGERING-REF', dest='PDU-TRIGGERING',
+                        text="/Cluster/CAN/{}".format(triggering_name))
 
             if frame.arbitration_id.extended is False:
                 create_sub_element(can_frame_triggering, 'CAN-ADDRESSING-MODE', 'STANDARD')
@@ -590,22 +882,17 @@ def dump(dbs, f, **options):
                 create_sub_element(can_frame_triggering, 'CAN-FRAME-TX-BEHAVIOR', "CAN-FD")
             create_sub_element(can_frame_triggering, 'IDENTIFIER', str(frame.arbitration_id.id))
 
-            pdu_triggering_ref.text = "/Cluster/CAN/IPDUTRIGG_{0}".format(frame.name)
-
         if ar_version[0] == "3":
             ipdu_triggerings = create_sub_element(physical_channel, 'I-PDU-TRIGGERINGS')
             for frame in db.frames:
-                if frame.is_complex_multiplexed:
-                    continue
-
-                ipdu_triggering = create_sub_element(ipdu_triggerings, 'I-PDU-TRIGGERING')
-                create_sub_element(ipdu_triggering, 'SHORT-NAME', "IPDUTRIGG_{0}".format(frame.name))
-                ipdu_ref = create_sub_element(ipdu_triggering, 'I-PDU-REF', dest='SIGNAL-I-PDU',
-                                              text="/PDU/PDU_{0}".format(frame.name))
+                for triggering_name, pdu_name, dest in _frame_pdu_triggering_targets(
+                        frame, multiplex_plans.get(id(frame)), ar_version):
+                    ipdu_triggering = create_sub_element(ipdu_triggerings, 'I-PDU-TRIGGERING')
+                    create_sub_element(ipdu_triggering, 'SHORT-NAME', triggering_name)
+                    create_sub_element(ipdu_triggering, 'I-PDU-REF', dest=dest,
+                                       text="/PDU/{}".format(pdu_name))
             isignal_triggerings = create_sub_element(physical_channel, 'I-SIGNAL-TRIGGERINGS')
             for frame in db.frames:
-                if frame.is_complex_multiplexed:
-                    continue
                 for signal in frame.signals:
                     isignal_triggering = create_sub_element(isignal_triggerings, 'I-SIGNAL-TRIGGERING')
                     create_sub_element(isignal_triggering, 'SHORT-NAME', signal_paths[id(signal)].replace('/', '_'))
@@ -622,8 +909,6 @@ def dump(dbs, f, **options):
         else:
             isignal_triggerings = create_sub_element(physical_channel, 'I-SIGNAL-TRIGGERINGS')
             for frame in db.frames:
-                if frame.is_complex_multiplexed:
-                    continue
 
                 for signal in frame.signals:
                     isignal_triggering = create_sub_element(isignal_triggerings, 'I-SIGNAL-TRIGGERING')
@@ -639,17 +924,13 @@ def dump(dbs, f, **options):
                                                      text="/ISignal/{0}".format(signal_paths[id(signal)]))
             ipdu_triggerings = create_sub_element(physical_channel, 'PDU-TRIGGERINGS')
             for frame in db.frames:
-                if frame.is_complex_multiplexed:
-                    continue
-
-                ipdu_triggering = create_sub_element(ipdu_triggerings, 'PDU-TRIGGERING')
-                create_sub_element(
-                    ipdu_triggering,
-                    'SHORT-NAME',
-                    "IPDUTRIGG_{0}".format(frame.name))
-                # missing: I-PDU-PORT-REFS
-                ipdu_ref = create_sub_element(ipdu_triggering, 'I-PDU-REF', dest='I-SIGNAL-I-PDU',
-                                              text="/PDU/PDU_{0}".format(frame.name))
+                for triggering_name, pdu_name, dest in _frame_pdu_triggering_targets(
+                        frame, multiplex_plans.get(id(frame)), ar_version):
+                    ipdu_triggering = create_sub_element(ipdu_triggerings, 'PDU-TRIGGERING')
+                    create_sub_element(ipdu_triggering, 'SHORT-NAME', triggering_name)
+                    # missing: I-PDU-PORT-REFS
+                    create_sub_element(ipdu_triggering, 'I-PDU-REF', dest=dest,
+                                       text="/PDU/{}".format(pdu_name))
                 # missing: I-SIGNAL-TRIGGERINGS
 
                 # TODO
@@ -675,8 +956,6 @@ def dump(dbs, f, **options):
         db = dbs[name]
         # TODO: reused frames will be paced multiple times in file
         for frame in db.frames:
-            if frame.is_complex_multiplexed:
-                continue
 
             if ar_version[0] == "3":
                 frame_ele = create_sub_element(elements, 'FRAME')
@@ -690,16 +969,23 @@ def dump(dbs, f, **options):
                 l2.text = frame.comment
             create_sub_element(frame_ele, 'FRAME-LENGTH', "%d" % frame.size)
             pdu_mappings = create_sub_element(frame_ele, 'PDU-TO-FRAME-MAPPINGS')
-            pdu_mapping = create_sub_element(pdu_mappings, 'PDU-TO-FRAME-MAPPING')
-            create_sub_element(pdu_mapping, 'SHORT-NAME', frame.name)
-            create_sub_element(pdu_mapping, 'PACKING-BYTE-ORDER', "MOST-SIGNIFICANT-BYTE-LAST")
-            pdu_ref = create_sub_element(pdu_mapping, 'PDU-REF', text="/PDU/PDU_{0}".format(frame.name))
-            create_sub_element(pdu_mapping, 'START-POSITION', '0')
-
-            if ar_version[0] == "3":
-                pdu_ref.set('DEST', 'SIGNAL-I-PDU')
+            plan = multiplex_plans.get(id(frame))
+            if plan is None:
+                mapping_targets = [("PDU_{0}".format(frame.name), 0,
+                                    'SIGNAL-I-PDU' if ar_version[0] == "3" else 'I-SIGNAL-I-PDU')]
             else:
-                pdu_ref.set('DEST', 'I-SIGNAL-I-PDU')
+                mapping_targets = [
+                    (top_level["name"], top_level["start"], _multiplex_pdu_dest(top_level, ar_version))
+                    for top_level in plan["top_level"]
+                ]
+            for index, (pdu_name, start_position, dest) in enumerate(mapping_targets):
+                pdu_mapping = create_sub_element(pdu_mappings, 'PDU-TO-FRAME-MAPPING')
+                create_sub_element(
+                    pdu_mapping, 'SHORT-NAME',
+                    frame.name if len(mapping_targets) == 1 else "{}_{}".format(frame.name, index))
+                create_sub_element(pdu_mapping, 'PACKING-BYTE-ORDER', "MOST-SIGNIFICANT-BYTE-LAST")
+                create_sub_element(pdu_mapping, 'PDU-REF', text="/PDU/{}".format(pdu_name), dest=dest)
+                create_sub_element(pdu_mapping, 'START-POSITION', str(start_position))
 
     #
     # AR-PACKAGE PDU
@@ -710,7 +996,9 @@ def dump(dbs, f, **options):
     for name in dbs:
         db = dbs[name]
         for frame in db.frames:
-            if frame.is_complex_multiplexed:
+            plan = multiplex_plans.get(id(frame))
+            if plan is not None:
+                _write_multiplex_frame_pdus(elements, frame, plan, signal_paths, ar_version)
                 continue
 
             if ar_version[0] == "3":
@@ -729,38 +1017,8 @@ def dump(dbs, f, **options):
                 signal_to_pdu_mappings = create_sub_element(signal_ipdu, 'I-SIGNAL-TO-PDU-MAPPINGS')
 
             for signal in frame.signals:
-                signal_to_pdu_mapping = create_sub_element(signal_to_pdu_mappings, 'I-SIGNAL-TO-I-PDU-MAPPING')
-                create_sub_element(signal_to_pdu_mapping, 'SHORT-NAME', signal.name)
-
-                if ar_version[0] == "3":
-                    if signal.is_little_endian:  # Intel
-                        create_sub_element(
-                            signal_to_pdu_mapping,
-                            'PACKING-BYTE-ORDER',
-                            'MOST-SIGNIFICANT-BYTE-LAST')
-                    else:  # Motorola
-                        create_sub_element(
-                            signal_to_pdu_mapping,
-                            'PACKING-BYTE-ORDER',
-                            'MOST-SIGNIFICANT-BYTE-FIRST')
-                    signal_ref = create_sub_element(signal_to_pdu_mapping, 'SIGNAL-REF')
-                else:
-                    signal_ref = create_sub_element(signal_to_pdu_mapping, 'I-SIGNAL-REF')
-                    if signal.is_little_endian:  # Intel
-                        create_sub_element(
-                            signal_to_pdu_mapping,
-                            'PACKING-BYTE-ORDER',
-                            'MOST-SIGNIFICANT-BYTE-LAST')
-                    else:  # Motorola
-                        create_sub_element(
-                            signal_to_pdu_mapping,
-                            'PACKING-BYTE-ORDER',
-                            'MOST-SIGNIFICANT-BYTE-FIRST')
-                signal_ref.text = "/ISignal/{0}".format(signal_paths[id(signal)])
-                signal_ref.set('DEST', 'I-SIGNAL')
-
-                create_sub_element(signal_to_pdu_mapping, 'START-POSITION',
-                                   str(signal.get_startbit(bit_numbering=1)))
+                _create_signal_to_pdu_mapping(
+                    signal_to_pdu_mappings, signal, signal_paths, ar_version)
                 # missing: TRANSFER-PROPERTY: PENDING/...
 
             for group in frame.signalGroups:
@@ -779,8 +1037,6 @@ def dump(dbs, f, **options):
     for name in dbs:
         db = dbs[name]
         for frame in db.frames:
-            if frame.is_complex_multiplexed:
-                continue
 
             for signal in frame.signals:
                 elements = get_elements_for_path(ar_package, signal_paths[id(signal)])
@@ -835,8 +1091,6 @@ def dump(dbs, f, **options):
     for name in dbs:
         db = dbs[name]
         for frame in db.frames:
-            if frame.is_complex_multiplexed:
-                continue
 
             for signal in frame.signals:
                 elements = get_elements_for_path(ar_package, signal_paths[id(signal)])
@@ -885,8 +1139,6 @@ def dump(dbs, f, **options):
         for name in dbs:
             db = dbs[name]
             for frame in db.frames:
-                if frame.is_complex_multiplexed:
-                    continue
 
                 for signal in frame.signals:
                     elements = get_elements_for_path(ar_package, signal_paths[id(signal)])
@@ -912,8 +1164,6 @@ def dump(dbs, f, **options):
         for name in dbs:
             db = dbs[name]
             for frame in db.frames:
-                if frame.is_complex_multiplexed:
-                    continue
 
                 for signal in frame.signals:
                     add_base_type(elements, signal)
@@ -925,8 +1175,6 @@ def dump(dbs, f, **options):
     for name in dbs:
         db = dbs[name]
         for frame in db.frames:
-            if frame.is_complex_multiplexed:
-                continue
 
             for signal in frame.signals:
                 elements = get_elements_for_path(ar_package, signal_paths[id(signal)])
@@ -969,8 +1217,6 @@ def dump(dbs, f, **options):
     for name in dbs:
         db = dbs[name]
         for frame in db.frames:
-            if frame.is_complex_multiplexed:
-                continue
 
             for signal in frame.signals:
                 elements = get_elements_for_path(ar_package, signal_paths[id(signal)])
@@ -981,8 +1227,8 @@ def dump(dbs, f, **options):
                 create_sub_element(unit, 'SHORT-NAME', signal.name)
                 create_sub_element(unit, 'DISPLAY-NAME', signal.unit)
 
-    tx_ipdu_groups = {}  # type: typing.Dict[str, typing.List[str]]
-    rx_ipdu_groups = {}  # type: typing.Dict[str, typing.List[str]]
+    tx_ipdu_groups = {}  # type: typing.Dict[str, typing.List[Frame]]
+    rx_ipdu_groups = {}  # type: typing.Dict[str, typing.List[Frame]]
 
     #
     # AR-PACKAGE ECU
@@ -1018,8 +1264,6 @@ def dump(dbs, f, **options):
             send_temp = None
 
             for frame in db.frames:
-                if frame.is_complex_multiplexed:
-                    continue
 
                 if ecu.name in frame.transmitters:
                     frame_port = create_sub_element(ecu_comm_port_instances, 'FRAME-PORT')
@@ -1028,7 +1272,7 @@ def dump(dbs, f, **options):
                     send_temp = 1
                     if ecu.name + "_Tx" not in tx_ipdu_groups:
                         tx_ipdu_groups[ecu.name + "_Tx"] = []
-                    tx_ipdu_groups[ecu.name + "_Tx"].append(frame.name)
+                    tx_ipdu_groups[ecu.name + "_Tx"].append(frame)
 
                     # missing I-PDU-PORT
                     for signal in frame.signals:
@@ -1046,7 +1290,7 @@ def dump(dbs, f, **options):
                     rec_temp = 1
                     if ecu.name + "_Rx" not in rx_ipdu_groups:
                         rx_ipdu_groups[ecu.name + "_Rx"] = []
-                    rx_ipdu_groups[ecu.name + "_Rx"].append(frame.name)
+                    rx_ipdu_groups[ecu.name + "_Rx"].append(frame)
 
                     # missing I-PDU-PORT
                     for signal in frame.signals:
@@ -1095,15 +1339,20 @@ def dump(dbs, f, **options):
 
         if ar_version[0] == "3":
             ipdu_refs = create_sub_element(ipdu_grp, 'I-PDU-REFS')
-            for frame_name in tx_ipdu_groups[pdu_group]:
-                ipdu_ref = create_sub_element(ipdu_refs, 'I-PDU-REF', dest="SIGNAL-I-PDU",
-                                              text="/PDU/PDU_{}".format(frame_name))
+            for frame in tx_ipdu_groups[pdu_group]:
+                for _, pdu_name, dest in _frame_pdu_triggering_targets(
+                        frame, multiplex_plans.get(id(frame)), ar_version):
+                    create_sub_element(ipdu_refs, 'I-PDU-REF', dest=dest, text="/PDU/{}".format(pdu_name))
         else:
             isignal_ipdus = create_sub_element(ipdu_grp, 'I-SIGNAL-I-PDUS')
-            for frame_name in tx_ipdu_groups[pdu_group]:
-                isignal_ipdu_ref_conditional = create_sub_element(isignal_ipdus, 'I-SIGNAL-I-PDU-REF-CONDITIONAL')
-                ipdu_ref = create_sub_element(isignal_ipdu_ref_conditional, 'I-SIGNAL-I-PDU-REF', dest="I-SIGNAL-I-PDU",
-                                              text="/PDU/PDU_{}".format(frame_name))
+            for frame in tx_ipdu_groups[pdu_group]:
+                for _, pdu_name, dest in _frame_pdu_triggering_targets(
+                        frame, multiplex_plans.get(id(frame)), ar_version):
+                    isignal_ipdu_ref_conditional = create_sub_element(
+                        isignal_ipdus, 'I-SIGNAL-I-PDU-REF-CONDITIONAL')
+                    create_sub_element(
+                        isignal_ipdu_ref_conditional, 'I-SIGNAL-I-PDU-REF', dest=dest,
+                        text="/PDU/{}".format(pdu_name))
 
     if ar_version[0] == "3":
         for pdu_group in rx_ipdu_groups:
@@ -1112,19 +1361,24 @@ def dump(dbs, f, **options):
             create_sub_element(ipdu_grp, 'COMMUNICATION-DIRECTION', "IN")
 
             ipdu_refs = create_sub_element(ipdu_grp, 'I-PDU-REFS')
-            for frame_name in rx_ipdu_groups[pdu_group]:
-                ipdu_ref = create_sub_element(ipdu_refs, 'I-PDU-REF', dest="SIGNAL-I-PDU",
-                                              text="/PDU/PDU_{}".format(frame_name))
+            for frame in rx_ipdu_groups[pdu_group]:
+                for _, pdu_name, dest in _frame_pdu_triggering_targets(
+                        frame, multiplex_plans.get(id(frame)), ar_version):
+                    create_sub_element(ipdu_refs, 'I-PDU-REF', dest=dest, text="/PDU/{}".format(pdu_name))
     else:
         for pdu_group in rx_ipdu_groups:
             ipdu_grp = create_sub_element(elements, 'I-SIGNAL-I-PDU-GROUP')
             create_sub_element(ipdu_grp, 'SHORT-NAME', pdu_group)
             create_sub_element(ipdu_grp, 'COMMUNICATION-DIRECTION', "IN")
             isignal_ipdus = create_sub_element(ipdu_grp, 'I-SIGNAL-I-PDUS')
-            for frame_name in rx_ipdu_groups[pdu_group]:
-                isignal_ipdu_ref_conditional = create_sub_element(isignal_ipdus, 'I-SIGNAL-I-PDU-REF-CONDITIONAL')
-                ipdu_ref = create_sub_element(isignal_ipdu_ref_conditional, 'I-SIGNAL-I-PDU-REF', dest="I-SIGNAL-I-PDU",
-                                              text="/PDU/PDU_" + frame_name)
+            for frame in rx_ipdu_groups[pdu_group]:
+                for _, pdu_name, dest in _frame_pdu_triggering_targets(
+                        frame, multiplex_plans.get(id(frame)), ar_version):
+                    isignal_ipdu_ref_conditional = create_sub_element(
+                        isignal_ipdus, 'I-SIGNAL-I-PDU-REF-CONDITIONAL')
+                    create_sub_element(
+                        isignal_ipdu_ref_conditional, 'I-SIGNAL-I-PDU-REF', dest=dest,
+                        text="/PDU/{}".format(pdu_name))
 
     f.write(lxml.etree.tostring(root, pretty_print=True, xml_declaration=True))
 
@@ -1328,8 +1582,9 @@ def get_signals(signal_array, frame, ea, multiplex_id, float_factory, bit_offset
                Maybe a possible refactoring in the future to remove this bit_offset if no further need is identified?"""
 
     group_id = 1
+    imported_signals = []
     if signal_array is None:  # Empty signalarray - nothing to do
-        return
+        return imported_signals
     for signal in signal_array:
         compu_method = None
         motorola = ea.get_child(signal, "PACKING-BYTE-ORDER")
@@ -1665,6 +1920,9 @@ def get_signals(signal_array, frame, ea, multiplex_id, float_factory, bit_offset
             existing_signal = frame.signal_by_name(new_signal.name)
             if existing_signal is None:
                 frame.add_signal(new_signal)
+                imported_signals.append(new_signal)
+            else:
+                imported_signals.append(existing_signal)
 
             if ub_start_bit is not None:
                 ub_name = name + "_UB"
@@ -1676,56 +1934,161 @@ def get_signals(signal_array, frame, ea, multiplex_id, float_factory, bit_offset
                                                  is_signed = False,
                                                  unit = "Unitless",
                                                  initial_value=_init_value)
-                frame.add_signal(new_signal_ub)
+                existing_ub = frame.signal_by_name(ub_name)
+                if existing_ub is None:
+                    frame.add_signal(new_signal_ub)
+                    imported_signals.append(new_signal_ub)
+                else:
+                    imported_signals.append(existing_ub)
+    return imported_signals
 
 
-def get_frame_from_multiplexed_ipdu(pdu, target_frame, multiplex_translation, ea, float_factory,
-                                    generated_update_bits_init_to_1: bool):
+def _get_multiplex_pdu_mappings(ipdu, ea):
+    mappings = ea.selector(ipdu, "//I-SIGNAL-TO-I-PDU-MAPPING")
+    if not mappings:
+        mappings = ea.selector(ipdu, "//SIGNAL-TO-PDU-MAPPING")
+    return mappings
+
+
+def _import_multiplex_conditions(signals, parent, value, selector=None):
+    if parent is None:
+        return
+    for signal in signals:
+        if signal is not selector:
+            signal.add_multiplexer_condition(parent, [[value, value]])
+
+
+def _compact_multiplex_ranges(frame):
+    """Merge adjacent selector codes and retain the legacy single-parent view."""
+    for signal in frame.signals:
+        conditions = signal.multiplexer_conditions
+        for condition in conditions:
+            ranges = sorted(condition.value_ranges)
+            compacted = []
+            for minimum, maximum in ranges:
+                if compacted and minimum <= compacted[-1][1] + 1:
+                    compacted[-1][1] = max(compacted[-1][1], maximum)
+                else:
+                    compacted.append([minimum, maximum])
+            condition.value_ranges = compacted
+        if len(conditions) == 1:
+            condition = conditions[0]
+            signal.muxer_for_signal = condition.parent
+            signal.mux_val_grp = [list(value_range) for value_range in condition.value_ranges]
+            if (not signal.is_multiplexer and len(condition.value_ranges) == 1
+                    and condition.value_ranges[0][0] == condition.value_ranges[0][1]):
+                signal.mux_val = condition.value_ranges[0][0]
+                signal.multiplex = signal.mux_val
+
+
+def _finish_multiplex_import(frame):
+    _compact_multiplex_ranges(frame)
+    roots = [
+        signal for signal in frame.signals
+        if signal.is_multiplexer and not signal.get_multiplexer_conditions() and signal.mux_val is None
+    ]
+    frame.is_complex_multiplexed = len(roots) > 1 or any(
+        (signal.is_multiplexer and signal.get_multiplexer_conditions())
+        or any(
+            len(condition.value_ranges) != 1
+            or condition.value_ranges[0][0] != condition.value_ranges[0][1]
+            for condition in signal.get_multiplexer_conditions())
+        for signal in frame.signals
+    )
+    if frame._has_multiplex_structure():
+        frame.validate_multiplexing()
+
+
+def _import_multiplexed_ipdu(pdu, target_frame, multiplex_translation, ea, float_factory,
+                             generated_update_bits_init_to_1, bit_offset=0,
+                             inherited_parent=None, inherited_value=None):
     selector_byte_order = ea.get_child(pdu, "SELECTOR-FIELD-BYTE-ORDER")
     selector_len = ea.get_child(pdu, "SELECTOR-FIELD-LENGTH")
     selector_start = ea.get_child(pdu, "SELECTOR-FIELD-START-POSITION")
+    if selector_len is None or selector_start is None:
+        raise UnsupportedMultiplexError(
+            "Multiplexed PDU {} in frame {} has no complete selector field".format(
+                ea.get_element_name(pdu), target_frame.name))
 
-    # the byte order is optional
+    # The byte order is optional.
     is_little_endian = selector_byte_order is None or ar_byteorder_is_little(selector_byte_order.text)
-
-    is_signed = False  # unsigned
-    multiplexor = Signal(
+    start_position = int(selector_start.text, 0) + bit_offset
+    generic_multiplexor = Signal(
         "Multiplexor",
-        start_bit=int(selector_start.text, 0),
+        start_bit=start_position,
         size=int(selector_len.text, 0),
         is_little_endian=is_little_endian,
-        is_signed=is_signed,
+        is_signed=False,
         multiplex="Multiplexor")
     if not is_little_endian:
-        # the start position of a big endian field is its MSB in arxml
-        multiplexor.set_startbit(int(selector_start.text, 0), bitNumbering=1)
+        # The start position of a big-endian field is its MSB in ARXML.
+        generic_multiplexor.set_startbit(start_position, bitNumbering=1)
+    generic_multiplexor.initial_value = 0
 
-    multiplexor.initial_value = 0
-    target_frame.add_signal(multiplexor)
-    static_part = ea.get_child(pdu, "STATIC-PART")
-    ipdu = ea.follow_ref(static_part, "I-PDU-REF")
-    if ipdu is not None:
-        pdu_sig_mapping = ea.selector(ipdu, "//I-SIGNAL-TO-I-PDU-MAPPING")
-        get_signals(pdu_sig_mapping, target_frame, ea, None, float_factory,
-                    generated_update_bits_init_to_1=generated_update_bits_init_to_1)
+    static_signals = []
+    for static_part in ea.findall("STATIC-PART", pdu):
+        ipdu = ea.follow_ref(static_part, "I-PDU-REF")
+        if ipdu is None:
+            raise UnsupportedMultiplexError(
+                "Static part in PDU {} of frame {} has no PDU reference".format(
+                    ea.get_element_name(pdu), target_frame.name))
+        pdu_sig_mapping = _get_multiplex_pdu_mappings(ipdu, ea)
+        static_signals.extend(get_signals(
+            pdu_sig_mapping, target_frame, ea, None, float_factory, bit_offset=bit_offset,
+            generated_update_bits_init_to_1=generated_update_bits_init_to_1))
         multiplex_translation[ea.get_element_name(ipdu)] = ea.get_element_name(pdu)
 
-    dynamic_part = ea.get_child(pdu, "DYNAMIC-PART")
-    #               segmentPositions = arGetChild(dynamic_part, "SEGMENT-POSITIONS", arDict, ns)
-    #               segmentPosition = arGetChild(segmentPositions, "SEGMENT-POSITION", arDict, ns)
-    #               byteOrder = arGetChild(segmentPosition, "SEGMENT-BYTE-ORDER", arDict, ns)
-    #               segLength = arGetChild(segmentPosition, "SEGMENT-LENGTH", arDict, ns)
-    #               segPos = arGetChild(segmentPosition, "SEGMENT-POSITION", arDict, ns)
-    dynamic_part_alternatives = ea.get_child(dynamic_part, "DYNAMIC-PART-ALTERNATIVES")
-    dynamic_part_alternative_list = ea.get_children(dynamic_part_alternatives, "DYNAMIC-PART-ALTERNATIVE")
-    for alternative in dynamic_part_alternative_list:
+    multiplexor = next(
+        (signal for signal in static_signals
+         if signal.start_bit == generic_multiplexor.start_bit
+         and signal.size == generic_multiplexor.size
+         and signal.is_little_endian == is_little_endian),
+        None)
+    if multiplexor is None:
+        multiplexor = generic_multiplexor
+        base_name = multiplexor.name
+        suffix = 2
+        while target_frame.signal_by_name(multiplexor.name) is not None:
+            multiplexor.name = "{}_{}".format(base_name, suffix)
+            suffix += 1
+        target_frame.add_signal(multiplexor)
+    else:
+        # Reuse the mapped signal to preserve its name, scaling and other properties.
+        multiplexor.multiplex = multiplexor.multiplex_setter("Multiplexor")
+
+    _import_multiplex_conditions(static_signals, inherited_parent, inherited_value, selector=multiplexor)
+    if inherited_parent is not None:
+        multiplexor.add_multiplexer_condition(inherited_parent, [[inherited_value, inherited_value]])
+
+    for alternative in ea.findall("DYNAMIC-PART-ALTERNATIVE", pdu):
         selector_id = ea.get_child(alternative, "SELECTOR-FIELD-CODE")
         ipdu = ea.follow_ref(alternative, "I-PDU-REF")
+        if selector_id is None or ipdu is None:
+            raise UnsupportedMultiplexError(
+                "Dynamic alternative in PDU {} of frame {} has no selector code or PDU reference".format(
+                    ea.get_element_name(pdu), target_frame.name))
+        value = int(selector_id.text, 0)
         multiplex_translation[ea.get_element_name(ipdu)] = ea.get_element_name(pdu)
-        if ipdu is not None:
-            pdu_sig_mapping = ea.selector(ipdu, "//I-SIGNAL-TO-I-PDU-MAPPING")
-            get_signals(pdu_sig_mapping, target_frame, ea, int(selector_id.text, 0), float_factory,
-                        generated_update_bits_init_to_1=generated_update_bits_init_to_1)
+        if "MULTIPLEXED-I-PDU" in ipdu.tag:
+            _import_multiplexed_ipdu(
+                ipdu, target_frame, multiplex_translation, ea, float_factory,
+                generated_update_bits_init_to_1, bit_offset=bit_offset,
+                inherited_parent=multiplexor.name, inherited_value=value)
+        else:
+            pdu_sig_mapping = _get_multiplex_pdu_mappings(ipdu, ea)
+            imported = get_signals(
+                pdu_sig_mapping, target_frame, ea, None, float_factory, bit_offset=bit_offset,
+                generated_update_bits_init_to_1=generated_update_bits_init_to_1)
+            _import_multiplex_conditions(imported, multiplexor.name, value)
+    return multiplexor
+
+
+def get_frame_from_multiplexed_ipdu(pdu, target_frame, multiplex_translation, ea, float_factory,
+                                    generated_update_bits_init_to_1: bool, bit_offset=0):
+    _import_multiplexed_ipdu(
+        pdu, target_frame, multiplex_translation, ea, float_factory,
+        generated_update_bits_init_to_1, bit_offset=bit_offset)
+    _finish_multiplex_import(target_frame)
 
 
 def containters_are_little_endian(ea):
@@ -2210,21 +2573,44 @@ def get_frame(frame_triggering, ea, multiplex_translation, float_factory, header
                         repeating_time, ea, time_period, float_factory)
 
     if pdu is not None:
-        if "MULTIPLEXED-I-PDU" in pdu.tag:
-            get_frame_from_multiplexed_ipdu(pdu, new_frame, multiplex_translation, ea, float_factory,
-                                            generated_update_bits_init_to_1)
-        elif pdu.tag == ea.ns + "CONTAINER-I-PDU":
-            get_frame_from_container_ipdu(pdu, new_frame, ea, float_factory, headers_are_littleendian,
-                                          generated_update_bits_init_to_1)
-        else:
-            pdu_sig_mapping = ea.selector(pdu, "//I-SIGNAL-TO-I-PDU-MAPPING")
-            if pdu_sig_mapping:
-                get_signals(pdu_sig_mapping, new_frame, ea, None, float_factory,
-                            generated_update_bits_init_to_1=generated_update_bits_init_to_1)
+        mapped_pdus = []
+        if frame_elem is not None and _secoc_properties is None:
+            pdu_mappings = ea.get_child(frame_elem, "PDU-TO-FRAME-MAPPINGS")
+            for mapping in ea.get_children(pdu_mappings, "PDU-TO-FRAME-MAPPING"):
+                mapped_pdu = ea.follow_ref(mapping, "PDU-REF")
+                start_position = ea.get_child(mapping, "START-POSITION")
+                if mapped_pdu is not None:
+                    mapped_pdus.append((mapped_pdu, int(start_position.text, 0) if start_position is not None else 0))
+        if not mapped_pdus:
+            mapped_pdus = [(pdu, 0)]
+        has_multiplexed_pdu = False
+        for mapped_pdu, bit_offset in mapped_pdus:
+            if "MULTIPLEXED-I-PDU" in mapped_pdu.tag:
+                _import_multiplexed_ipdu(
+                    mapped_pdu, new_frame, multiplex_translation, ea, float_factory,
+                    generated_update_bits_init_to_1, bit_offset=bit_offset)
+                has_multiplexed_pdu = True
+            elif mapped_pdu.tag == ea.ns + "CONTAINER-I-PDU":
+                if bit_offset:
+                    raise UnsupportedMultiplexError(
+                        "Contained PDU mappings with a bit offset are not supported in frame {}".format(
+                            new_frame.name))
+                get_frame_from_container_ipdu(
+                    mapped_pdu, new_frame, ea, float_factory, headers_are_littleendian,
+                    generated_update_bits_init_to_1)
             else:
-                # Seen some pdu_sig_mapping being [] and not None with some arxml 4.2
-                update_frame_with_pdu_triggerings(new_frame, ea, frame_triggering, float_factory,
-                                                  generated_update_bits_init_to_1)
+                pdu_sig_mapping = ea.selector(mapped_pdu, "//I-SIGNAL-TO-I-PDU-MAPPING")
+                if pdu_sig_mapping:
+                    get_signals(
+                        pdu_sig_mapping, new_frame, ea, None, float_factory, bit_offset=bit_offset,
+                        generated_update_bits_init_to_1=generated_update_bits_init_to_1)
+                elif len(mapped_pdus) == 1 and bit_offset == 0:
+                    # Seen some pdu_sig_mapping being [] and not None with some arxml 4.2
+                    update_frame_with_pdu_triggerings(
+                        new_frame, ea, frame_triggering, float_factory,
+                        generated_update_bits_init_to_1)
+        if has_multiplexed_pdu:
+            _finish_multiplex_import(new_frame)
     else:
         # AR 4.2
         update_frame_with_pdu_triggerings(

@@ -10,6 +10,7 @@ from io import BytesIO
 
 from canmatrix._canmatrix import CanMatrix
 from canmatrix.FloatFactory import FloatFactory
+from canmatrix.exceptions import UnsupportedMultiplexError
 import canmatrix.cancluster
 
 logger = logging.getLogger(__name__)
@@ -102,8 +103,60 @@ def load_flat(file_object, import_type, key="", **options):
     return dbs.popitem()[1] if dbs else None
 
 
+def _validate_multiplex_export(can_matrix_or_cluster, export_type, options):
+    matrices = (
+        [can_matrix_or_cluster]
+        if isinstance(can_matrix_or_cluster, CanMatrix)
+        else can_matrix_or_cluster.values()
+    )
+    lossless_formats = {"dbc", "json", "yaml", "arxml"}
+    for db in matrices:
+        for frame in db.frames:
+            roots = [
+                signal for signal in frame.signals
+                if signal.is_multiplexer
+                and not signal.get_multiplexer_conditions()
+                and signal.mux_val is None
+            ]
+            conditions = [
+                condition
+                for signal in frame.signals
+                for condition in signal.get_multiplexer_conditions()
+            ]
+            advanced = (
+                frame.is_complex_multiplexed
+                or len(roots) > 1
+                or any(
+                    signal.is_multiplexer and signal.get_multiplexer_conditions()
+                    for signal in frame.signals
+                )
+                or any(len(signal.get_multiplexer_conditions()) > 1 for signal in frame.signals)
+                or any(not condition.value_ranges for condition in conditions)
+                or any(
+                    len(condition.value_ranges) != 1
+                    or condition.value_ranges[0][0] != condition.value_ranges[0][1]
+                    for condition in conditions
+                    if condition.value_ranges
+                )
+            )
+            if advanced and export_type not in lossless_formats:
+                raise UnsupportedMultiplexError(
+                    "Format {} cannot represent the multiplexing of frame {} without loss".format(
+                        export_type, frame.name))
+            has_multiplexing = bool(roots or conditions) or any(
+                signal.mux_val is not None for signal in frame.signals)
+            if (
+                has_multiplexing
+                and export_type == "json"
+                and options.get("jsonExportCanard", False)
+            ):
+                raise UnsupportedMultiplexError(
+                    "Canard JSON cannot represent the multiplexing of frame {}".format(frame.name))
+
+
 def dump(can_matrix_or_cluster, file_object, export_type, **options):
     # type: (typing.Union[canmatrix.CanMatrix, typing.Mapping[str, canmatrix.CanMatrix]], typing.IO, str, **str) -> None
+    _validate_multiplex_export(can_matrix_or_cluster, export_type, options)
     module_instance = sys.modules["canmatrix.formats." + export_type]
     if isinstance(can_matrix_or_cluster, CanMatrix):
         if "clusterExporter" in supportedFormats[export_type]:

@@ -660,6 +660,9 @@ def load(f, **_options):
 
 def dump(db, f, **options):
     # type: (canmatrix.CanMatrix, typing.IO, **typing.Any) -> None
+    from canmatrix.formats import _validate_multiplex_export
+    _validate_multiplex_export(db, "fibex", options)
+
     ns_map = {"fx": fx, "ho": ho, "te": te, "can": can, "xsi": xsi}
     can_channel = 'CANCHANNEL01'
     db_name= db.attribute("DBName")

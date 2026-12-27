@@ -72,6 +72,9 @@ def signal_field_line(signal):
         signal.offset, _string_literal(signal.unit), get_fmt(signal))
 
 def dump(db, f, **options):  # type: (canmatrix.CanMatrix, typing.IO, **typing.Any) -> None
+    from canmatrix.formats import _validate_multiplex_export
+    _validate_multiplex_export(db, "scapy", options)
+
     scapy_decoder = textwrap.dedent("""    #!/usr/bin/env python
     # -*- coding: utf-8 -*-
     from scapy.packet import Packet

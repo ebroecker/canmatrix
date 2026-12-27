@@ -118,6 +118,9 @@ def write_excel_line(worksheet, row, col, row_array, style):
 
 def dump(db, filename, **options):
     # type: (canmatrix.CanMatrix, str, **str) -> None
+    from canmatrix.formats import _validate_multiplex_export
+    _validate_multiplex_export(db, "xlsx", options)
+
     motorola_bit_format = options.get("xlsMotorolaBitFormat", "msbreverse")
     byte_base = canmatrix.formats.xls_common.get_byte_base(options, "xlsExportByteBase")
     values_in_seperate_lines = options.get("xlsValuesInSeperateLines", True)

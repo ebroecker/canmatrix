@@ -39,7 +39,22 @@ class StartbitLowerZero(ExceptionTemplate):
 class EncodingComplexMultiplexed(ExceptionTemplate):
     pass
 
-class MissingMuxSignal(ExceptionTemplate):
+class MultiplexError(ExceptionTemplate):
+    pass
+
+class MultiplexValidationError(MultiplexError):
+    pass
+
+class MultiplexConflictError(MultiplexError):
+    pass
+
+class UnsupportedMultiplexError(MultiplexError):
+    pass
+
+class ParseError(ExceptionTemplate):
+    pass
+
+class MissingMuxSignal(MultiplexError):
     pass
 
 class DecodingComplexMultiplexed(ExceptionTemplate):

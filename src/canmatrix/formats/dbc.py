@@ -39,6 +39,7 @@ from canmatrix.Ecu import Ecu
 from canmatrix.ArbitrationId import ArbitrationId
 import canmatrix.utils
 from canmatrix.FloatFactory import FloatFactory
+from canmatrix.exceptions import MultiplexValidationError, ParseError
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +63,27 @@ def format_float(f):  # type: (typing.Any) -> str
         s = '%sE%s%s' % (tmp[0], tmp[1][0], tmp[1][1:].rjust(3, '0'))
 
     return s.upper()
+
+
+def _multiplexer_marker_value(signal):
+    if signal.mux_val is not None:
+        return int(signal.mux_val)
+    for condition in signal.get_multiplexer_conditions():
+        if condition.value_ranges:
+            return condition.value_ranges[0][0]
+    raise MultiplexValidationError(
+        "Signal {} has no multiplexer marker value".format(signal.name))
+
+
+def _multiplexer_marker(signal):
+    conditions = signal.get_multiplexer_conditions()
+    if signal.is_multiplexer:
+        if not conditions:
+            return "M "
+        return "m{}M ".format(_multiplexer_marker_value(signal))
+    if conditions or signal.mux_val is not None:
+        return "m{} ".format(_multiplexer_marker_value(signal))
+    return ""
 
 
 def escape_quotes(text):  # type: (str) -> str
@@ -120,6 +142,12 @@ def dump(in_db, f, **options):
     # type: (canmatrix.CanMatrix, typing.IO, **typing.Any) -> None
     # create copy because export changes database
     db = copy.deepcopy(in_db)
+    for frame in db.frames:
+        if any(
+            signal.is_multiplexer or signal.mux_val is not None or signal.get_multiplexer_conditions()
+            for signal in frame.signals
+        ):
+            frame.validate_multiplexing()
 
     dbc_export_encoding = options.get("dbcExportEncoding", 'iso-8859-1')
     dbc_export_comment_encoding = options.get("dbcExportCommentEncoding",  dbc_export_encoding)
@@ -223,13 +251,23 @@ def dump(in_db, f, **options):
             db.add_frame_defines("SystemMessageLongSymbol", "STRING")
 
         # fix long signal names, warn if the signal name exceeds 32 characters
+        renamed_signals = {}
         for s in frame.signals:
+            old_name = s.name
             if len(s.name) > 32:
                 s.add_attribute("SystemSignalLongSymbol", s.name)
                 logger.warning("Signal %s::%s name exceeds 32 characters, consider updating the signal name "
                                "within the character limit(Max 32 characters)", frame.name, s.name)
                 s.name = s.name[0:32]
                 db.add_signal_defines("SystemSignalLongSymbol", "STRING")
+            if s.name != old_name:
+                renamed_signals[old_name] = s.name
+        for s in frame.signals:
+            if s.muxer_for_signal in renamed_signals:
+                s.muxer_for_signal = renamed_signals[s.muxer_for_signal]
+            for condition in s.multiplexer_conditions:
+                if condition.parent in renamed_signals:
+                    condition.parent = renamed_signals[condition.parent]
 
         normalized_names = collections.OrderedDict((
             (s, normalize_name(s.name, whitespace_replacement))
@@ -280,7 +318,6 @@ def dump(in_db, f, **options):
 
     # Frames
     for frame in db.frames:
-        multiplex_written = False
         if len(frame.transmitters) == 0:
             frame.add_transmitter("Vector__XXX")
 
@@ -298,18 +335,8 @@ def dump(in_db, f, **options):
         )
         duplicate_signal_counter = collections.Counter()
         for signal in frame.signals:
-            if signal.multiplex == 'Multiplexor' and multiplex_written and not frame.is_complex_multiplexed:
-                continue
             signal_line = " SG_ " + output_names[frame][signal] + " "
-
-            if signal.mux_val is not None:
-                signal_line += "m{}".format(int(signal.mux_val))
-                if signal.multiplex != 'Multiplexor':
-                    signal_line += " "
-
-            if signal.multiplex == 'Multiplexor':
-                signal_line += "M "
-                multiplex_written = True
+            signal_line += _multiplexer_marker(signal)
 
             start_bit = signal.get_startbit(bit_numbering=1)
 
@@ -493,14 +520,50 @@ def dump(in_db, f, **options):
                 f.write((" " + output_names[frame][signal]).encode(dbc_export_encoding, ignore_encoding_errors))
             f.write(";\n".encode(dbc_export_encoding, ignore_encoding_errors))
 
-    for frame in db.frames:
-        if frame.is_complex_multiplexed:
-            for signal in frame.signals:
-                if signal.muxer_for_signal is not None:
-                    f.write(("SG_MUL_VAL_ %d %s %s " % (frame.arbitration_id.to_compound_integer(), output_names[frame][signal], signal.muxer_for_signal)).encode(dbc_export_encoding, ignore_encoding_errors))
-                    f.write((", ".join(["%d-%d" % (a, b) for a, b in signal.mux_val_grp])).encode(dbc_export_encoding, ignore_encoding_errors))
+    def write_multiplexer_condition(frame, signal, condition):
+        parent = frame.signal_by_name(condition.parent)
+        if parent is None:
+            raise MultiplexValidationError(
+                "Unknown parent multiplexer {} for signal {} in frame {}".format(
+                    condition.parent, signal.name, frame.name))
+        value_ranges = condition.value_ranges
+        if not value_ranges and signal.mux_val is not None:
+            value_ranges = [[signal.mux_val, signal.mux_val]]
+        if not value_ranges:
+            raise MultiplexValidationError(
+                "Signal {} in frame {} has no values for parent {}".format(
+                    signal.name, frame.name, condition.parent))
+        f.write(("SG_MUL_VAL_ %d %s %s " % (
+            frame.arbitration_id.to_compound_integer(),
+            output_names[frame][signal],
+            output_names[frame][parent])).encode(dbc_export_encoding, ignore_encoding_errors))
+        f.write((", ".join(
+            "%d-%d" % (minimum, maximum) for minimum, maximum in value_ranges
+        )).encode(dbc_export_encoding, ignore_encoding_errors))
+        f.write(";\n".encode(dbc_export_encoding, ignore_encoding_errors))
 
-                    f.write(";\n".encode(dbc_export_encoding, ignore_encoding_errors))
+    for frame in db.frames:
+        roots = [
+            signal for signal in frame.signals
+            if signal.is_multiplexer
+            and not signal.get_multiplexer_conditions()
+            and signal.mux_val is None
+        ]
+        for signal in frame.signals:
+            if signal.multiplexer_conditions:
+                conditions = signal.multiplexer_conditions
+            else:
+                implicit = getattr(signal, "_multiplex_parent_implicit", False)
+                needs_legacy_export = bool(signal.mux_val_grp) or (
+                    not implicit and signal.muxer_for_signal is not None and (
+                        signal.is_multiplexer
+                        or len(roots) != 1
+                        or signal.muxer_for_signal != roots[0].name
+                    )
+                )
+                conditions = signal.get_multiplexer_conditions() if needs_legacy_export else []
+            for condition in conditions:
+                write_multiplexer_condition(frame, signal, condition)
 
 
 class _FollowUps(object):
@@ -951,21 +1014,37 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 pattern = r"^SG_MUL_VAL_ +([0-9]+) +([\S\-]+) +([\S\-]+) +((?:[^ ].*)?);"
                 regexp = re.compile(pattern)
                 temp = regexp.match(decoded)
-                if temp:
-                    frame_id = temp.group(1)
-                    signal_name = temp.group(2)
-                    muxer_for_signal = temp.group(3)
-                    mux_val_groups = temp.group(4).split(',')
-                    frame = get_frame_by_id(ArbitrationId.from_compound_integer(int(frame_id)))
-                    if frame is not None:
-                        signal = frame.signal_by_name(signal_name)
-                        frame.is_complex_multiplexed = True
-                        signal.muxer_for_signal = muxer_for_signal
-                        for muxVal in mux_val_groups:
-                            mux_val_min, mux_val_max = muxVal.split("-")
-                            mux_val_min_number = int(mux_val_min)
-                            mux_val_max_number = int(mux_val_max)
-                            signal.mux_val_grp.append([mux_val_min_number, mux_val_max_number])
+                if not temp:
+                    continue
+                frame_id = temp.group(1)
+                signal_name = temp.group(2)
+                muxer_for_signal = temp.group(3)
+                frame = get_frame_by_id(ArbitrationId.from_compound_integer(int(frame_id)))
+                if frame is None:
+                    raise ParseError("SG_MUL_VAL_ references unknown frame {} at line {}".format(frame_id, i))
+                signal = frame.signal_by_name(signal_name)
+                if signal is None:
+                    raise ParseError(
+                        "SG_MUL_VAL_ references unknown signal {} in frame {} at line {}".format(
+                            signal_name, frame_id, i))
+                parent = frame.signal_by_name(muxer_for_signal)
+                if parent is None or not parent.is_multiplexer:
+                    raise ParseError(
+                        "SG_MUL_VAL_ references unknown multiplexer {} at line {}".format(
+                            muxer_for_signal, i))
+                value_ranges = []
+                for value_range in temp.group(4).split(','):
+                    range_match = re.fullmatch(
+                        r"\s*([+-]?\d+)\s*-\s*([+-]?\d+)\s*", value_range)
+                    if not range_match:
+                        raise ParseError(
+                            "Invalid multiplexer range {!r} at line {}".format(value_range, i))
+                    value_ranges.append([int(range_match.group(1)), int(range_match.group(2))])
+                try:
+                    signal.add_multiplexer_condition(muxer_for_signal, value_ranges)
+                except ValueError as exc:
+                    raise ParseError("Invalid SG_MUL_VAL_ at line {}: {}".format(i, exc))
+                frame.is_complex_multiplexed = True
             elif decoded.startswith("EV_ "):
                 pattern = r"^EV_ +([\S\-\_]+?) *\: +([0-9]+) +\[([0-9.+\-eE]+)\|([0-9.+\-eE]+)\] +\"([^\"]*)\" +([0-9.+\-eE]+) +([0-9.+\-eE]+) +([\S\-]+?) +((?:[^ ].*)?);"
                 regexp = re.compile(pattern)
@@ -985,7 +1064,9 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                                           "accessNodes": access_nodes, "values": {}})
 
         # else:
-        except:
+        except Exception as exc:
+            if isinstance(exc, ParseError):
+                raise
             print("error with line no: %d" % i)
             print(line)
 # Backtracking
@@ -1013,6 +1094,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
         #     frame.id -= 0x80000000
         #     frame.extended = 1
 
+        renamed_signals = {}
         for signal in frame.signals:
             if "GenSigStartValue" in db.signal_defines \
                     and db.signal_defines["GenSigStartValue"].defaultValue is not None:
@@ -1023,9 +1105,17 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
             signal.initial_value = (gen_sig_start_value * signal.factor) + signal.offset
             signal.cycle_time = int(signal.attributes.get("GenSigCycleTime", 0))
             if signal.attribute("SystemSignalLongSymbol") is not None:
+                old_name = signal.name
                 signal.short_name = signal.name
                 signal.name = signal.attribute("SystemSignalLongSymbol")[1:-1]
                 signal.del_attribute("SystemSignalLongSymbol")
+                renamed_signals[old_name] = signal.name
+        for signal in frame.signals:
+            if signal.muxer_for_signal in renamed_signals:
+                signal.muxer_for_signal = renamed_signals[signal.muxer_for_signal]
+            for condition in signal.multiplexer_conditions:
+                if condition.parent in renamed_signals:
+                    condition.parent = renamed_signals[condition.parent]
     for define in db.global_defines:
         if db.global_defines[define].type == "STRING":
             if define in db.attributes:
@@ -1050,6 +1140,19 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
     db.enum_attribs_to_values()
     for frame in db.frames:
         frame.multiplex_signals()
+        roots = [
+            signal for signal in frame.signals
+            if signal.is_multiplexer
+            and not signal.get_multiplexer_conditions()
+            and signal.mux_val is None
+        ]
+        has_explicit_conditions = any(
+            signal.multiplexer_conditions for signal in frame.signals)
+        if has_explicit_conditions or (roots and (frame.is_complex_multiplexed or len(roots) > 1)):
+            try:
+                frame.validate_multiplexing()
+            except MultiplexValidationError as exc:
+                raise ParseError("Invalid multiplexing in frame {}: {}".format(frame.name, exc))
         if "_FD" in frame.attributes.get("VFrameFormat", ""):
             frame.is_fd = True
         if "J1939PG" in frame.attributes.get("VFrameFormat", ""):

@@ -405,20 +405,16 @@ def test_export_attributes_without_define():
 
 def test_writing_complex_multiplex():
     db = CanMatrix()
-    frame = Frame("someFrame")
-    frame.is_complex_multiplexed = True
-    signal = Signal("mx")
-    signal.mux_val_max = 5
-    signal.mux_val_min = 1
-    signal.muxer_for_signal = 4
+    frame = Frame("someFrame", size=2, is_complex_multiplexed=True)
+    frame.add_signal(Signal(
+        "mux", start_bit=0, size=8, is_signed=False, multiplex="Multiplexor"))
+    signal = Signal("mx", start_bit=8, size=8, is_signed=False, multiplex=1)
+    signal.add_multiplexer_condition("mux", [[1, 5]])
     frame.add_signal(signal)
     db.add_frame(frame)
     outdbc = io.BytesIO()
     canmatrix.formats.dump(db, outdbc, "dbc")
-    for line in outdbc.getvalue().decode('utf8').split('\n'):
-        if "SG_MUL_VAL" in line:
-            return 
-    assert False
+    assert b"SG_MUL_VAL_ 0 mx mux 1-5;" in outdbc.getvalue()
 
 
 def test_defines_with_special_cars():

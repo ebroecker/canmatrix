@@ -75,6 +75,61 @@ ______
 +------+----+-----+-------------+---------+---------+---------+--------+---------+-------+-------+----------+------------+-------------+
 
 
+Multiplexed frames
+__________________
+
+The frame codec treats multiplexing as a forest, not as a single selector chain.
+All root selectors are evaluated, nested selectors are visited only when their
+parent branch is active, and static signals are always included.  Decoding
+returns only active signals.  Encoding uses the same active-signal set and
+requires a value for every root selector and for every active nested selector.
+Named selector values, scaling and ``fill_value`` are supported.
+
+``Signal.multiplexer_conditions`` contains the canonical list of
+``MultiplexerCondition(parent, value_ranges)`` objects.  A signal is active when
+all of its parent conditions match; ranges belonging to one parent are
+alternatives.  ``muxer_for_signal`` and ``mux_val_grp`` remain as the legacy
+view for a single parent.  They are cleared for multi-parent signals rather
+than presenting one parent as if it were the only one.
+
+Missing parents, duplicate selector names, cycles, missing selector values and
+overlaps between simultaneously active advanced-multiplex branches raise
+defined exceptions.  Overlaps in mutually exclusive branches are valid.
+``Frame.is_complex_multiplexed`` and ``EncodingComplexMultiplexed`` remain for
+compatibility, but the flag is no longer the codec's encode/decode switch.
+
+Format support for advanced multiplexing is:
+
++---------+---------------------------------------------------------------+
+| Format  | Multiplex support                                             |
++=========+===============================================================+
+| DBC     | Independent roots, nested selectors, ranges and multiple      |
+|         | ``SG_MUL_VAL_`` parents are imported and exported.            |
++---------+---------------------------------------------------------------+
+| JSON    | The complete condition list is round-tripped, including the   |
+| YAML    | compact export mode (not only ``ExportAll``).                 |
++---------+---------------------------------------------------------------+
+| ARXML   | Supported selector trees are exported as multiplexed I-PDUs.  |
+|         | Unsupported structures raise an explicit error.               |
++---------+---------------------------------------------------------------+
+
+The current ARXML representation has explicit limits: selectors must be
+unsigned integers of 1--64 bits, condition values must fit their raw selector
+range, and at most 65,536 expanded selector values are accepted per frame.
+Multi-parent AND conditions, more than one nested selector for the same parent
+value, signal groups and PDU containers are rejected.  Independent roots and
+static signals must occupy disjoint whole-byte ranges.  Adjacent selector codes
+are canonicalized during import, so separate adjacent range boundaries can be
+merged without changing activation semantics.  Every unsupported structure
+raises ``UnsupportedMultiplexError`` before output is written.
+
+Other exporters retain their existing simple-multiplex support.  If they cannot
+represent an advanced structure losslessly, export raises
+``UnsupportedMultiplexError`` instead of dropping a frame, a parent or a value
+range.  This applies to both ``canmatrix.formats.dump`` and direct format-module
+``dump`` calls.
+
+
 Scapy Export
 ____________
 
