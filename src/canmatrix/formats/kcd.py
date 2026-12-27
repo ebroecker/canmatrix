@@ -47,11 +47,11 @@ clusterImporter = 1
 _Element = lxml.etree._Element
 
 
-def _format_scaling(number):
+def _format_number(number, *, bound=False):
     # Keep the existing compact spelling whenever it represents the value exactly.
     factory = decimal.Decimal if isinstance(number, (int, decimal.Decimal)) else float
     number = factory(number)
-    compact = "%g" % number
+    compact = format(number, ".16g") if bound else "%g" % number
     if factory(compact) == number:
         return compact
     return str(number)
@@ -102,15 +102,15 @@ def create_signal(signal, node_list, type_enums, tag='Signal'):
         value.set('type', "signed")
 
     if signal.factor != 1:
-        value.set('slope', _format_scaling(signal.factor))
+        value.set('slope', _format_number(signal.factor))
     if signal.offset != 0:
-        value.set('intercept', _format_scaling(signal.offset))
+        value.set('intercept', _format_number(signal.offset))
     # The reader computes a missing bound from the raw range, so only leave
     # out the KCD defaults (min 0, max 1) when that gives the same value.
     if float(signal.min) != 0 or float(signal.calc_min()) != 0:
-        value.set('min', str("{:.16g}".format(signal.min)))
+        value.set('min', _format_number(signal.min, bound=True))
     if float(signal.max) != 0 and (float(signal.max) != 1 or float(signal.calc_max()) != 1):
-        value.set('max', str("{:.16g}".format(signal.max)))
+        value.set('max', _format_number(signal.max, bound=True))
     if len(signal.unit) > 0:
         value.set('unit', signal.unit)
 

@@ -50,6 +50,19 @@ def test_kcd_min_max_roundtrip():
     assert [(signal.min, signal.max) for signal in matrix.frames[0].signals] == [(0, 1), (0, 500)]
 
 
+def test_kcd_64_bit_signal_bounds_roundtrip():
+    frame = canmatrix.Frame("Sample", arbitration_id=canmatrix.ArbitrationId(1), size=8)
+    frame.add_signal(canmatrix.Signal("Counter", start_bit=0, size=64, is_signed=True))
+    matrix = CanMatrix()
+    matrix.add_frame(frame)
+    output = io.BytesIO()
+    canmatrix.formats.dump({"Bench": matrix}, output, "kcd")
+
+    reloaded = canmatrix.formats.loads_flat(output.getvalue(), "kcd")
+    signal = reloaded.frames[0].signal_by_name("Counter")
+    assert (signal.min, signal.max) == (-(2 ** 63), 2 ** 63 - 1)
+
+
 def test_kcd_one_letter_ecu_roundtrip():
     matrix = canmatrix.CanMatrix()
     matrix.add_ecu(canmatrix.Ecu("A"))
