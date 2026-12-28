@@ -16,20 +16,31 @@ from canmatrix.ArbitrationId import ArbitrationId
 logger = logging.getLogger(__name__)
 
 
-datatype_mapping = {0x1: ["boolean", 1], 
-                    0x2: ["INTEGER8", 0x2],
-                    0x3 : ["INTEGER16", 16],
-                    0x4 : ["INTEGER32", 32],
-                    0x5: ["UNSIGNED8" , 8],
-                    0x6: ["UNSIGNED16" , 16],
-                    0x7: ["UNSIGNED32" , 32],
-                    0x8: ["REAL32" , 32],
-                    0x9: ["VISIBLE_STRING", 0], 
-                    0xA: ["OCTET_STRING" , 0],
-                    0xB: ["UNICODE_STRING" , 0],
-                    0xF: ["DOMAIN" , 0],
-                    0x11: ["REAL64" , 64],
-                    0x15: ["INTEGER64" , 64],
+# name and size in bits, size 0: not a number, ignored in SDOs
+datatype_mapping = {0x1: ["BOOLEAN", 1],
+                    0x2: ["INTEGER8", 8],
+                    0x3: ["INTEGER16", 16],
+                    0x4: ["INTEGER32", 32],
+                    0x5: ["UNSIGNED8", 8],
+                    0x6: ["UNSIGNED16", 16],
+                    0x7: ["UNSIGNED32", 32],
+                    0x8: ["REAL32", 32],
+                    0x9: ["VISIBLE_STRING", 0],
+                    0xA: ["OCTET_STRING", 0],
+                    0xB: ["UNICODE_STRING", 0],
+                    0xC: ["TIME_OF_DAY", 0],
+                    0xD: ["TIME_DIFFERENCE", 0],
+                    0xF: ["DOMAIN", 0],
+                    0x10: ["INTEGER24", 24],
+                    0x11: ["REAL64", 64],
+                    0x12: ["INTEGER40", 40],
+                    0x13: ["INTEGER48", 48],
+                    0x14: ["INTEGER56", 56],
+                    0x15: ["INTEGER64", 64],
+                    0x16: ["UNSIGNED24", 24],
+                    0x18: ["UNSIGNED40", 40],
+                    0x19: ["UNSIGNED48", 48],
+                    0x1A: ["UNSIGNED56", 56],
                     0x1B: ["UNSIGNED64", 64],
                     }
 
@@ -49,6 +60,16 @@ def get_bit_length(data_type_code):
 def get_data_type_name(data_type_code):
     return  datatype_mapping[data_type_code][0]
     
+def create_signal(name, data_type_code, **kwargs):  # type: (str, int, **typing.Any) -> Signal
+    """Create a signal with the sign and the float type of the CANopen data type."""
+    datatype_name = get_data_type_name(data_type_code)
+    return Signal(
+        name=name,
+        is_signed=datatype_name.startswith(("INTEGER", "REAL")),
+        is_float=datatype_name.startswith("REAL"),
+        **kwargs
+    )
+
 def format_index(index, subindex):
     return f"Index: 0x{index:04X}{subindex:02X}"
 
@@ -131,10 +152,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
             if size == 0:
                 logger.info("Ignoring " + signal_name + " size 0")
                 continue
-            new_sig = Signal(name=signal_name, size=size, start_bit=32, receivers=[plc_name])
-            datatype_name = get_data_type_name(obj.data_type)
-            if "UNSIGNED" in datatype_name:
-                new_sig.is_signed = False
+            new_sig = create_signal(signal_name, obj.data_type, size=size, start_bit=32, receivers=[plc_name])
             new_sig.mux_val = combined_value
             new_sig.mux_val_grp.append([ combined_value, combined_value])
             new_sig.muxer_for_signal = "IDX"
@@ -154,10 +172,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
                     logger.info("Ignoring " + signal_name + " size 0")
                     continue
 
-                new_sig = Signal(name=signal_name, size=size, start_bit=32, receivers=[plc_name])
-                datatype_name = get_data_type_name(subobj.data_type)
-                if "UNSIGNED" in datatype_name:
-                    new_sig.is_signed = False
+                new_sig = create_signal(signal_name, subobj.data_type, size=size, start_bit=32, receivers=[plc_name])
                 new_sig.mux_val = combined_value
                 new_sig.mux_val_grp.append([ combined_value, combined_value])
                 new_sig.muxer_for_signal = "IDX"
@@ -181,10 +196,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
                     logger.info("Ignoring " + signal_name + " size 0")
                     continue
 
-                new_sig = Signal(name=signal_name, size=size, start_bit=32, receivers=[plc_name])
-                datatype_name = get_data_type_name(subobj.data_type)
-                if "UNSIGNED" in datatype_name:
-                    new_sig.is_signed = False
+                new_sig = create_signal(signal_name, subobj.data_type, size=size, start_bit=32, receivers=[plc_name])
                 new_sig.mux_val = combined_value
                 new_sig.mux_val_grp.append([ combined_value, combined_value])
                 new_sig.muxer_for_signal = "IDX"
@@ -242,10 +254,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
                     current_bit_start += bit_length
                     continue
                 signal_name = name_cleanup(mapped_obj.name)
-                new_sig = Signal(signal_name, size=bit_length, start_bit=current_bit_start)
-                datatype_name = get_data_type_name(mapped_obj.data_type)
-                if "UNSIGNED" in datatype_name:
-                    new_sig.is_signed = False
+                new_sig = create_signal(signal_name, mapped_obj.data_type, size=bit_length, start_bit=current_bit_start)
                 new_sig.factor = mapped_obj.factor
                 if mapped_obj.min is not None:
                     new_sig.min = mapped_obj.min
