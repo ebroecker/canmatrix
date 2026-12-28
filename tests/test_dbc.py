@@ -989,3 +989,55 @@ def test_ecu_with_one_letter_name_keeps_comment_and_attribute():
     assert [ecu.name for ecu in matrix.ecus] == ["A", "GW"]
     assert matrix.ecu_by_name("A").comment == "engine controller"
     assert matrix.ecu_by_name("A").attribute("NodeAddress") == "7"
+
+
+def test_long_ecu_name_is_used_for_transmitters_and_receivers():
+    dbc = io.BytesIO(textwrap.dedent(u'''\
+    BU_: Short_Gateway_Name Short_Display_Name OTHER
+    BO_ 1 Speed: 1 Short_Gateway_Name
+     SG_ Value : 0|8@1+ (1,0) [0|0] "" Short_Display_Name,OTHER
+    BO_TX_BU_ 1 : Short_Gateway_Name,OTHER;
+    EV_ Mode: 0 [0|1] "" 0 1 DUMMY_NODE_VECTOR0 Short_Gateway_Name;
+    BA_DEF_ BU_ "SystemNodeLongSymbol" STRING ;
+    BA_ "SystemNodeLongSymbol" BU_ Short_Gateway_Name "Gateway_with_a_name_of_more_than_32_characters";
+    BA_ "SystemNodeLongSymbol" BU_ Short_Display_Name "Display_with_a_name_of_more_than_32_characters";
+    ''').encode('utf-8'))
+    gateway = "Gateway_with_a_name_of_more_than_32_characters"
+    display = "Display_with_a_name_of_more_than_32_characters"
+
+    matrix = canmatrix.formats.dbc.load(dbc, dbcImportEncoding="utf8")
+
+    assert [ecu.name for ecu in matrix.ecus] == [gateway, display, "OTHER"]
+    frame = matrix.frames[0]
+    assert frame.transmitters == [gateway, "OTHER"]
+    assert frame.receivers == [display, "OTHER"]
+    assert frame.signals[0].receivers == [display, "OTHER"]
+    assert matrix.env_vars["Mode"]["accessNodes"] == [gateway]
+
+
+def test_long_ecu_names_with_same_start_are_exported_with_unique_short_names():
+    sender = "Battery_management_controller_unit_front"
+    receiver = "Battery_management_controller_unit_rear"
+    assert sender[:32] == receiver[:32]
+    matrix = canmatrix.CanMatrix()
+    matrix.add_ecu(Ecu(sender))
+    matrix.add_ecu(Ecu(receiver))
+    frame = Frame("Status", arbitration_id=1, size=1, transmitters=[sender])
+    frame.add_signal(Signal("Value", size=8, receivers=[receiver]))
+    matrix.add_frame(frame)
+
+    outdbc = io.BytesIO()
+    canmatrix.formats.dump(matrix, outdbc, "dbc")
+
+    lines = [line.split() for line in outdbc.getvalue().decode("iso-8859-1").splitlines()]
+    nodes = next(line[1:] for line in lines if line[:1] == ["BU_:"])
+    assert len(set(nodes)) == 2
+    assert all(len(name) <= 32 for name in nodes)
+    assert next(line[-1] for line in lines if line[:1] == ["BO_"]) == nodes[0]
+    assert next(line[-1] for line in lines if line[:1] == ["SG_"]) == nodes[1]
+
+    outdbc.seek(0)
+    loaded = canmatrix.formats.dbc.load(outdbc)
+    assert [ecu.name for ecu in loaded.ecus] == [sender, receiver]
+    assert loaded.frames[0].transmitters == [sender]
+    assert loaded.frames[0].signals[0].receivers == [receiver]
