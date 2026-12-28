@@ -431,3 +431,15 @@ def test_quotes_and_semicolon_in_comments(comment):
                                            ("a comment;", "a comment")])
 def test_decode_comment(text, comment):
     assert canmatrix.formats.dbf.decode_comment(text) == comment
+
+
+def test_export_free_signals():
+    db = CanMatrix()
+    db.add_signal(Signal("freeSignal", size=8))
+
+    outdbf = io.BytesIO()
+    canmatrix.formats.dump(db, outdbf, "dbf")
+
+    content = outdbf.getvalue().decode("iso-8859-1")
+    assert "[START_MSG] VECTOR__INDEPENDENT_SIG_MSG,1073741824,0,1,0,X," in content
+    assert "[START_SIGNALS] freeSignal,8," in content
