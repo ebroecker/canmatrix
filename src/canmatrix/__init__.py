@@ -15,12 +15,17 @@ from .Ecu import Ecu
 from .Endpoint import Endpoint
 from .Frame import Frame
 from .Pdu import Pdu
-from .Signal import Signal
+from .Signal import Signal, MultiplexerCondition
 from .SignalGroup import SignalGroup
 from .exceptions import (
     ExceptionTemplate,
     StartbitLowerZero,
     EncodingComplexMultiplexed,
+    MultiplexError,
+    MultiplexValidationError,
+    MultiplexConflictError,
+    UnsupportedMultiplexError,
+    ParseError,
     MissingMuxSignal,
     DecodingComplexMultiplexed,
     DecodingFrameLength,

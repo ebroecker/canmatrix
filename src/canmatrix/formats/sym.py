@@ -225,6 +225,9 @@ def dump(db, f, **options):  # type: (canmatrix.CanMatrix, typing.IO, **typing.A
     """
     export canmatrix-object as .sym file (compatible to PEAK-Systems)
     """
+    from canmatrix.formats import _validate_multiplex_export
+    _validate_multiplex_export(db, "sym", options)
+
     sym_encoding = options.get('symExportEncoding', 'iso-8859-1')
     ignore_encoding_errors = options.get("ignoreEncodingErrors", "strict")
 

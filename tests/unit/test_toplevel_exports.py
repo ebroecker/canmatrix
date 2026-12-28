@@ -16,6 +16,7 @@ def test_toplevel_classes():
         "Frame",
         "Pdu",
         "Signal",
+        "MultiplexerCondition",
         "SignalGroup",
     ]
     for name in names:
@@ -43,6 +44,11 @@ def test_toplevel_exceptions():
         "ExceptionTemplate",
         "StartbitLowerZero",
         "EncodingComplexMultiplexed",
+        "MultiplexError",
+        "MultiplexValidationError",
+        "MultiplexConflictError",
+        "UnsupportedMultiplexError",
+        "ParseError",
         "MissingMuxSignal",
         "DecodingComplexMultiplexed",
         "DecodingFrameLength",

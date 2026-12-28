@@ -1,0 +1,26 @@
+# Changelog
+
+## Unreleased
+
+### Added
+
+- Recursive encode/decode support for forests of independent and nested multiplexer trees, including static signals, value ranges and deterministic packing of all active branches.
+- `MultiplexerCondition` and `Signal.multiplexer_conditions` for lossless multi-parent AND conditions; single-parent legacy access remains available through `muxer_for_signal` and `mux_val_grp`.
+- Defined errors for missing selector values, unknown parents, duplicate selectors, cycles, active-branch overlaps and unsupported format exports.
+- Lossless DBC import/export for multiple root multiplexers, nested `SG_MUL_VAL_` relationships and multiple value ranges.
+- Multiplexer-condition roundtrips in compact and `ExportAll` JSON/YAML representations.
+- ARXML multiplex export for supported selector trees, with explicit errors for structures that cannot be represented losslessly.
+- Acceptance tests with independently created local data for independent roots, nested selectors and multiple ranges, plus deep-nesting, sibling-selector, multi-parent and validation tests.
+
+### Changed
+
+- `Frame.is_complex_multiplexed` is retained for compatibility but no longer selects the codec implementation or causes complex frames to be skipped.
+- Formats that cannot preserve advanced multiplexing raise `UnsupportedMultiplexError` instead of silently dropping frames or relationships.
+- Signal renaming updates every multiplexer parent reference.
+
+### Compatibility notes
+
+- Existing simple-multiplex encode/decode behavior and named selector values remain supported.
+- `EncodingComplexMultiplexed` remains importable for compatibility, but complex frames no longer raise it merely because they are complex multiplexed.
+- `muxer_for_signal` is meaningful as a legacy view only for single-parent signals; multi-parent signals use `multiplexer_conditions`.
+- ARXML rejects multi-parent AND conditions, overlapping byte regions for independent roots/static signals, signal groups and PDU containers. Selector width, raw-range and expansion limits are documented in `docs/formats.rst`.

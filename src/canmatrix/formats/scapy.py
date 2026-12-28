@@ -83,6 +83,9 @@ def signal_field_line(signal):
         ", ndigits={}".format(digits) if digits > 3 else "")  # scapy rounds to 3 digits by default
 
 def dump(db, f, **options):  # type: (canmatrix.CanMatrix, typing.IO, **typing.Any) -> None
+    from canmatrix.formats import _validate_multiplex_export
+    _validate_multiplex_export(db, "scapy", options)
+
     scapy_decoder = textwrap.dedent("""    #!/usr/bin/env python
     # -*- coding: utf-8 -*-
     from scapy.packet import Packet

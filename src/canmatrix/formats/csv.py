@@ -95,6 +95,9 @@ def write_ecu_matrix(ecu_name_list, sig, frame, row, col):
 
 def dump(db, file_object, delimiter=',', **options):
     # type: (canmatrix.CanMatrix, typing.BinaryIO, str, **str) -> None
+    from canmatrix.formats import _validate_multiplex_export
+    _validate_multiplex_export(db, "csv", dict(options, delimiter=delimiter))
+
     head_top = [
         'ID',
         'Frame Name',

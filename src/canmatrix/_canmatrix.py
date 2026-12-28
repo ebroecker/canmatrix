@@ -659,6 +659,9 @@ class CanMatrix(object):
             for signal in frame.signals:
                 if signal.muxer_for_signal in renamed:
                     signal.muxer_for_signal = renamed[signal.muxer_for_signal]
+                for condition in signal.multiplexer_conditions:
+                    if condition.parent in renamed:
+                        condition.parent = renamed[condition.parent]
 
     def del_signal(self, signal):  # type: (typing.Union[Signal, str]) -> None
         """Delete Signal from Matrix and all Frames.

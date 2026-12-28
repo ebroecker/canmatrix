@@ -135,6 +135,9 @@ def create_signal(signal, node_list, type_enums, tag='Signal'):
 
 def dump(dbs, f, **_options):
     # type: (typing.Mapping[str, canmatrix.CanMatrix], typing.IO, **typing.Any) -> None
+    from canmatrix.formats import _validate_multiplex_export
+    _validate_multiplex_export(dbs, "kcd", _options)
+
     signal_type_enums = {}
     cluster = canmatrix.cancluster.CanCluster(dbs)
     for name in cluster:  # type: str

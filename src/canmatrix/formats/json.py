@@ -35,6 +35,9 @@ from canmatrix.formats import _dict_codec
 def dump(db, f, **options):
     # type: (canmatrix.CanMatrix, typing.BinaryIO, **str) -> None
 
+    from canmatrix.formats import _validate_multiplex_export
+    _validate_multiplex_export(db, "json", options)
+
     export_dict = _dict_codec.to_dict(
         db,
         export_all=options.get('jsonExportAll', False),
