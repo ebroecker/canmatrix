@@ -163,8 +163,9 @@ class ArbitrationId(object):
 
     @property
     def j1939_str(self):  # type: () -> str
-        return "DA:0x{da:02X} PGN:0x{pgn:04X} SA:0x{sa:02X}".format(
-            da=self.j1939_destination, pgn=self.pgn, sa=self.j1939_source)
+        destination = self.j1939_destination
+        prefix = "" if destination is None else "DA:0x{:02X} ".format(destination)
+        return prefix + "PGN:0x{:04X} SA:0x{:02X}".format(self.pgn, self.j1939_source)
 
 
     @classmethod
