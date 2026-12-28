@@ -369,6 +369,17 @@ def test_copy_frames(tmpdir, run):
         assert b"testFrame2" not in content
         assert b"testFrame3" in content
 
+@pytest.mark.parametrize("option", ["--frames=F1,unknown", "--merge=other.dbc:frame=unknown"])
+def test_unknown_frame_name_is_reported(testdir, run, option):
+    testdir.tmpdir.join("in.dbc").write('BU_: A\nBO_ 1 F1: 8 A\n')
+    testdir.tmpdir.join("other.dbc").write('BU_: A\nBO_ 2 F2: 8 A\n')
+
+    result = run(option, "in.dbc", "out.dbc")
+
+    assert result.ret == 0
+    result.stderr.fnmatch_lines(["*frame unknown not found*"])
+    assert [frame.name for frame in canmatrix.formats.loadp_flat("out.dbc")] == ["F1"]
+
 def test_delete_frame_attributes(tmpdir, run):
     inputFile = create_dbc()
     result = run("--deleteFrameAttributes", "myAttribute", inputFile, "tmp2.dbc")
