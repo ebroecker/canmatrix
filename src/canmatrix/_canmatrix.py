@@ -384,6 +384,8 @@ class CanMatrix(object):
         """
 
         for test in self.frames:
+            if not test.arbitration_id.extended:
+                continue
             if test.arbitration_id.pgn == ArbitrationId.ArbitrationId.from_pgn(pgn).pgn:
                 # canmatrix.ArbitrationId.from_pgn(pgn).pgn instead
                 # of just pgn is needed to do the pf >= 240 check
