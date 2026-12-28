@@ -556,7 +556,7 @@ class Frame(object):
         )
 
     def _multiplex_index(self):
-        """Build the parent-to-children index and validate all references."""
+        """Normalize multiplexer conditions and validate references."""
         selectors = [signal for signal in self.signals if signal.is_multiplexer]
         selector_names = [signal.name for signal in selectors]
         duplicate_names = sorted({name for name in selector_names if selector_names.count(name) > 1})
@@ -595,12 +595,9 @@ class Frame(object):
                         signal.name, self.name))
 
         selectors_by_name = {signal.name: signal for signal in selectors}
-        children = {None: list(roots)}  # type: typing.Dict[typing.Optional[str], typing.List[Signal]]
         for signal in self.signals:
             signal_conditions = conditions[id(signal)]
             if not signal_conditions:
-                if not signal.is_multiplexer:
-                    children[None].append(signal)
                 continue
             if not signal_conditions[0].value_ranges and len(signal_conditions) == 1:
                 raise MultiplexValidationError(
@@ -615,7 +612,6 @@ class Frame(object):
                     raise MultiplexValidationError(
                         "Signal {} in frame {} has no values for parent {}".format(
                             signal.name, self.name, condition.parent))
-                children.setdefault(parent.name, []).append(signal)
 
         dependencies = {
             signal.name: {
@@ -623,6 +619,16 @@ class Frame(object):
             }
             for signal in selectors
         }
+        self._validate_multiplex_acyclic(dependencies)
+
+        return {
+            "roots": roots,
+            "selectors": selectors,
+            "conditions": conditions,
+        }
+
+    def _validate_multiplex_acyclic(self, dependencies):
+        """Reject cycles in selector parent relationships."""
         state = {}  # type: typing.Dict[str, int]
         for start in dependencies:
             if start in state:
@@ -644,13 +650,6 @@ class Frame(object):
                     state[parent] = 1
                     stack.append((parent, iter(dependencies[parent])))
 
-        return {
-            "roots": roots,
-            "selectors": selectors,
-            "conditions": conditions,
-            "children": children,
-        }
-
     def validate_multiplexing(self):
         """Validate selector names, parents, ranges and acyclic relationships."""
         self._multiplex_index()
@@ -660,21 +659,32 @@ class Frame(object):
         return signal.phys2raw(value) if isinstance(value, str) else value
 
     def _resolve_active_multiplex_signals(self, index, raw_value):
+        """Return active signal IDs; raw_value supplies parent selector values."""
         conditions = index["conditions"]
         parents = {signal.name: signal for signal in index["selectors"]}
-        active_cache = {}
 
-        def is_active(signal):
-            key = id(signal)
-            if key not in active_cache:
-                active_cache[key] = all(
-                    is_active(parents[condition.parent])
+        # Empty conditions keep static signals and root selectors active.
+        active = {
+            id(signal)
+            for signal in self.signals
+            if not conditions[id(signal)]
+        }
+        changed = True
+        while changed:
+            changed = False
+            for signal in self.signals:
+                key = id(signal)
+                if key in active:
+                    continue
+                if all(
+                    id(parents[condition.parent]) in active
                     and condition.matches(raw_value(parents[condition.parent]))
                     for condition in conditions[key]
-                )
-            return active_cache[key]
+                ):
+                    active.add(key)
+                    changed = True
 
-        return {id(signal) for signal in self.signals if is_active(signal)}
+        return active
 
     def _validate_active_multiplex_layout(self, active, index):
         """Keep legacy simple-mux packing and reject overlaps in extended trees."""
@@ -731,6 +741,7 @@ class Frame(object):
             raw_values = {}
 
             def raw_value(signal):
+                # Lazy lookup: inactive nested selectors do not require a value.
                 key = id(signal)
                 if key not in raw_values:
                     if signal.name not in data or data[signal.name] is None:
@@ -740,6 +751,9 @@ class Frame(object):
                     raw_values[key] = self._selector_raw_value(
                         signal, data[signal.name])
                 return raw_values[key]
+
+            for signal in index["roots"]:
+                raw_value(signal)
 
             active = self._resolve_active_multiplex_signals(index, raw_value)
             self._validate_active_multiplex_layout(active, index)

@@ -553,9 +553,8 @@ def dump(in_db, f, **options):
             if signal.multiplexer_conditions:
                 conditions = signal.multiplexer_conditions
             else:
-                implicit = getattr(signal, "_multiplex_parent_implicit", False)
                 needs_legacy_export = bool(signal.mux_val_grp) or (
-                    not implicit and signal.muxer_for_signal is not None and (
+                    signal.muxer_for_signal is not None and (
                         signal.is_multiplexer
                         or len(roots) != 1
                         or signal.muxer_for_signal != roots[0].name

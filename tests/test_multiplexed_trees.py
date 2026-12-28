@@ -1,4 +1,5 @@
 import io
+import sys
 import textwrap
 
 import pytest
@@ -122,6 +123,20 @@ def make_leaf(name, start_bit, parent, parent_value=1):
     return signal
 
 
+def test_dbc_export_preserves_legacy_parent_with_multiple_roots():
+    db = load_dbc("""\
+        BO_ 303 LegacyRoots: 3 Vector__XXX
+         SG_ leaf m1 : 8|8@1+ (1,0) [0|255] \"\" Vector__XXX
+         SG_ root M : 0|8@1+ (1,0) [0|255] \"\" Vector__XXX
+        """)
+    db.frames[0].add_signal(make_root("root_b", 16))
+    output = io.BytesIO()
+
+    canmatrix.formats.dump(db, output, "dbc")
+
+    assert b"SG_MUL_VAL_ 303 leaf root 1-1;" in output.getvalue()
+
+
 def test_sibling_selectors_under_one_parent_are_all_processed():
     frame = Frame("siblings", size=5)
     frame.add_signal(make_root("root", 0))
@@ -145,8 +160,8 @@ def test_sibling_selectors_under_one_parent_are_all_processed():
         frame.encode({"root": 1, "selector_a": None, "selector_b": 1})
 
 
-def test_deep_nesting():
-    depth = 20
+def test_deep_nesting_uses_iterative_tree_traversal():
+    depth = sys.getrecursionlimit() + 100
     frame = Frame("deep", size=depth + 2)
     frame.add_signal(make_root("root", 0))
     parent = "root"
@@ -155,6 +170,7 @@ def test_deep_nesting():
         frame.add_signal(make_nested_selector(name, (level + 1) * 8, parent))
         parent = name
     frame.add_signal(make_leaf("leaf", (depth + 1) * 8, parent))
+    frame.signals.reverse()
     payload = bytes([1]) * (depth + 2)
 
     decoded = frame.decode(payload)
@@ -250,6 +266,8 @@ def test_overlap_with_static_signal_is_rejected():
     frame.add_signal(make_root("root_b", 8))
     frame.add_signal(Signal("static", start_bit=0, size=8, is_signed=False))
 
+    with pytest.raises(MissingMuxSignal):
+        frame.encode({"root_a": 1, "static": 7})
     with pytest.raises(MultiplexConflictError):
         frame.encode({"root_a": 1, "root_b": 0, "static": 7})
     with pytest.raises(MultiplexConflictError):
@@ -304,6 +322,14 @@ def test_condition_list_accepts_pairs_and_dicts():
     ])
 
     assert condition_tuples(signal) == [("M1", [[1, 2]]), ("M2", [[3, 4]])]
+
+
+def test_assigned_condition_list_is_normalized():
+    signal = Signal()
+    signal.multiplexer_conditions = [("M1", [(1, 2)])]
+
+    assert signal.get_multiplexer_conditions()[0].parent == "M1"
+    assert condition_tuples(signal) == [("M1", [[1, 2]])]
 
 
 def test_multi_parent_and_conditions_and_legacy_view():

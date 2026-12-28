@@ -224,9 +224,11 @@ class Signal(object):
         return ret_multiplex
 
     def get_multiplexer_conditions(self):
-        """Return all parent conditions, including the legacy single-parent view."""
+        """Prefer explicit conditions; derive one from legacy single-parent fields."""
         if self.multiplexer_conditions:
-            return _normalize_multiplexer_conditions(self.multiplexer_conditions)
+            self.multiplexer_conditions = _normalize_multiplexer_conditions(
+                self.multiplexer_conditions)
+            return self.multiplexer_conditions
         if self.muxer_for_signal is not None:
             value_ranges = copy_ranges(self.mux_val_grp)
             if not value_ranges and self.mux_val is not None:

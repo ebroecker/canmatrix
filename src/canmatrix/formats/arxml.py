@@ -493,6 +493,20 @@ def _unsupported_multiplex(frame, reason):
             frame.name, reason))
 
 
+def _multiplex_children(frame, index):
+    """Build the parent-to-children index required by the ARXML writer."""
+    children = {None: list(index["roots"])}
+    for signal in frame.signals:
+        signal_conditions = index["conditions"][id(signal)]
+        if not signal_conditions:
+            if not signal.is_multiplexer:
+                children[None].append(signal)
+            continue
+        for condition in signal_conditions:
+            children.setdefault(condition.parent, []).append(signal)
+    return children
+
+
 def _prepare_multiplex_export(frame):
     """Validate and index the subset of the multiplex model representable in ARXML."""
     has_multiplexing = frame.is_complex_multiplexed or any(
@@ -512,7 +526,7 @@ def _prepare_multiplex_export(frame):
     frame.validate_multiplexing()
     index = frame._multiplex_index()
     conditions = index["conditions"]
-    children = index["children"]
+    children = _multiplex_children(frame, index)
     for signal in frame.signals:
         if len(conditions[id(signal)]) > 1:
             raise _unsupported_multiplex(
