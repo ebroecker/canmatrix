@@ -1,44 +1,78 @@
 Installation
 ============
 
+Canmatrix requires Python 3.8 or newer. Install the latest release with::
 
-Install *canmatrix* with either
-::
+    python -m pip install canmatrix
 
-    $ pip install canmatrix
+To install a source checkout instead, run this command in the repository root::
 
-or
+    python -m pip install .
 
-::
+Both commands install the ``canconvert`` and ``cancompare`` console scripts.
+They can also be run without installing the scripts::
 
-    $ pip install .
+    python -m canmatrix.cli.convert --help
+    python -m canmatrix.cli.compare --help
 
-This installs the *canmatrix* package into your python installation.
-In addition to the *canmatrix* package there are 2 scripts installed with this package:
+Required dependencies
+_____________________
 
+The base installation requires ``attrs>=19.2.0`` and ``click``. Format-specific
+libraries are optional and are installed through extras.
 
-for additional formats [arxml, kcd, fibex, xls, xlsx] use syntax like:
-::
+Optional formats
+________________
 
-    $ pip install "git+https://github.com/ebroecker/canmatrix#egg=canmatrix[kcd]"
+.. list-table::
+   :header-rows: 1
 
-(the quotes are required - zsh and other shells otherwise interpret
-``[kcd]`` as a glob pattern)
+   * - Extra
+     - Formats
+     - Additional packages
+   * - ``arxml``
+     - ARXML
+     - ``lxml``
+   * - ``fibex``
+     - Fibex XML
+     - ``lxml``
+   * - ``kcd``
+     - KCD
+     - ``lxml``
+   * - ``odx``
+     - ODX
+     - ``lxml``
+   * - ``yaml``
+     - YAML
+     - ``pyyaml``
+   * - ``xls``
+     - XLS
+     - ``xlrd==1.2.0``, ``xlwt``
+   * - ``xlsx``
+     - XLSX
+     - ``openpyxl``
+   * - ``ldf``
+     - LDF
+     - ``ldfparser``
+   * - ``eds``
+     - CANopen EDS
+     - ``canopen``
 
+DBC, DBF, JSON, CSV, SYM, Scapy and Wireshark exports need no additional
+package beyond the base installation. Install only the extras you need, for
+example::
 
-If you are using a \*NIX-System, these scripts should be callable from command line
+    python -m pip install "canmatrix[arxml,kcd,xlsx,yaml]"
 
-If you are using a Windows system, these scripts are usually installed at the location of your python installation.
-For example `C:\\python3.4\\Scripts` or `C:\\python2.7\\Scripts`
+For a source checkout, include the extras in the local package specification::
 
+    python -m pip install ".[arxml,kcd,xlsx,yaml]"
 
-Dependencies
-____________
+Building the documentation
+__________________________
 
-* Canmatrix depends on:
+Install the documentation requirements and build the HTML pages from the
+repository root::
 
-  * xlrd (http://www.python-excel.org/)
-  * xlwt-future (https://pypi.python.org/pypi/xlwt-future)
-  * XlsxWriter (https://github.com/jmcnamara/XlsxWriter)
-  * PyYAML (https://pypi.python.org/pypi/pyaml)
-  * lxml (https://pypi.python.org/pypi/lxml)
+    python -m pip install -r requirements_docs.txt
+    python -m sphinx -b html docs docs/build/html
