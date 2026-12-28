@@ -246,6 +246,20 @@ def test_define_defaults_round_trip():
     assert db2.frame_defines["GenMsgCycleTime"].definition == "INT 0 65535"
 
 
+def test_sym_to_dbf():
+    """The defines of a SYM file have types that dbf does not have."""
+    matrix = canmatrix.formats.loadp_flat("tests/files/sym/test.sym")
+    out = io.BytesIO()
+    canmatrix.formats.dump(matrix, out, "dbf")
+
+    imported = canmatrix.formats.loads_flat(out.getvalue(), "dbf")
+
+    assert imported.frame_defines["Sendable"].type == "STRING"
+    assert imported.signal_defines["LongName"].defaultValue == ""
+    assert len(imported.frames) == len(matrix.frames)
+    assert imported.frames[0].attributes["Sendable"] == matrix.frames[0].attributes["Sendable"]
+
+
 @pytest.mark.parametrize("line", [
     # BUSMASTER writes the default before the values
     '"GenMsgSendType",ENUM,"Cyclic","NoMsgSendType","not available","Cyclic"',
@@ -417,3 +431,15 @@ def test_quotes_and_semicolon_in_comments(comment):
                                            ("a comment;", "a comment")])
 def test_decode_comment(text, comment):
     assert canmatrix.formats.dbf.decode_comment(text) == comment
+
+
+def test_export_free_signals():
+    db = CanMatrix()
+    db.add_signal(Signal("freeSignal", size=8))
+
+    outdbf = io.BytesIO()
+    canmatrix.formats.dump(db, outdbf, "dbf")
+
+    content = outdbf.getvalue().decode("iso-8859-1")
+    assert "[START_MSG] VECTOR__INDEPENDENT_SIG_MSG,1073741824,0,1,0,X," in content
+    assert "[START_SIGNALS] freeSignal,8," in content

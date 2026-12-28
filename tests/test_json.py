@@ -281,3 +281,17 @@ def test_import_null_frame_comment_and_export_dbc():
     out_file = io.BytesIO()
     canmatrix.formats.dump(matrix, out_file, "dbc")
     assert b"CM_ BO_" not in out_file.getvalue()
+
+
+@pytest.mark.parametrize("export_format", ["json", "yaml"])
+@pytest.mark.parametrize("size", [2, 64])
+def test_default_export_keeps_frame_length(export_format, size):
+    matrix = canmatrix.CanMatrix()
+    matrix.add_frame(Frame(name="test_frame", size=size, arbitration_id=10, is_fd=size > 8))
+
+    exported = io.BytesIO()
+    canmatrix.formats.dump(matrix, exported, export_format)
+    reloaded = canmatrix.formats.loads_flat(exported.getvalue(), export_format)
+
+    assert reloaded.frames[0].size == size
+

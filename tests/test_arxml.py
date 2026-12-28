@@ -92,6 +92,30 @@ def test_get_signals_from_secured_pdu():
     assert matrix["CAN"].frames[0].signals[1].name == 'Signal'
 
 
+def test_unit_of_physical_props():
+    import io
+    import re
+
+    db = canmatrix.CanMatrix()
+    frame = canmatrix.Frame("Engine", arbitration_id=canmatrix.ArbitrationId(1), size=8)
+    frame.add_signal(canmatrix.Signal("Speed", size=16, is_signed=False, unit="rpm"))
+    frame.add_signal(canmatrix.Signal("Counter", start_bit=16, size=8, is_signed=False))
+    db.add_frame(frame)
+    out = io.BytesIO()
+    canmatrix.formats.dump({"": db}, out, "arxml")
+    # only the first system signal refers to a unit
+    text = re.sub("<UNIT-REF.*?</UNIT-REF>", "", out.getvalue().decode())
+    text = text.replace("</SYSTEM-SIGNAL>", """<PHYSICAL-PROPS>
+      <SW-DATA-DEF-PROPS-VARIANTS><SW-DATA-DEF-PROPS-CONDITIONAL>
+        <UNIT-REF DEST="UNIT">/DataType/Unit/Speed</UNIT-REF>
+      </SW-DATA-DEF-PROPS-CONDITIONAL></SW-DATA-DEF-PROPS-VARIANTS>
+    </PHYSICAL-PROPS></SYSTEM-SIGNAL>""", 1)
+
+    frame = canmatrix.formats.loads_flat(text.encode(), "arxml").frames[0]
+
+    assert {signal.name: signal.unit for signal in frame.signals} == {"Speed": "rpm", "Counter": ""}
+
+
 def test_min_max():
     test_file = "tests/files/arxml/ARXML_min_max.arxml"
     matrix = canmatrix.formats.arxml.load(test_file)

@@ -24,7 +24,6 @@
 # The json and yaml formats both serialize this dict, so they describe the same
 # logical model and differ only in syntax.
 
-import decimal
 import typing
 
 import canmatrix
@@ -37,8 +36,11 @@ from canmatrix.Signal import Signal
 
 def _exact(value):
     # type: (typing.Any) -> typing.Any
-    """Convert a float to its shortest text, so that 0.1 does not become Decimal('0.1000000000000000055...')."""
-    return str(value) if isinstance(value, float) else value
+    """Convert a fraction to its shortest text, so that 0.1 does not become Decimal('0.1000000000000000055...').
+
+    A whole number is kept as it is, because its shortest text can be rounded: 1.152921504606847e+18 for 2**60.
+    """
+    return str(value) if isinstance(value, float) and not value.is_integer() else value
 
 
 def _start_bit(signal, motorola_bit_format):
@@ -115,6 +117,7 @@ def to_dict(db, export_all=False, native_types=False, motorola_bit_format="lsb",
                               "id": hex(frame.arbitration_id.id) if frame_id_as_hex else int(frame.arbitration_id.id),
                               "is_extended_frame": frame.arbitration_id.extended,
                               "is_fd": frame.is_fd,
+                              "length": frame.size,
                               "signals": symbolic_signals}
             if frame.is_complex_multiplexed:
                 symbolic_frame["is_complex_multiplexed"] = True
@@ -340,7 +343,7 @@ def from_dict(data, **_options):
                     new_signal.comments = signal["comments"]
 
                 if "initial_value" in signal:
-                    new_signal.initial_value = decimal.Decimal(_exact(signal["initial_value"]))
+                    new_signal.initial_value = new_signal.float_factory(_exact(signal["initial_value"]))
 
                 if signal.get("receivers", False):
                     for ecu in signal["receivers"]:

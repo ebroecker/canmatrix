@@ -22,8 +22,10 @@
 # this script exports scapy python files
 # https://scapy.readthedocs.io/en/latest/advanced_usage.html#automotive-usage
 
+import decimal
 import json
 import keyword
+import logging
 import re
 import textwrap
 import typing
@@ -31,6 +33,7 @@ from builtins import *
 
 import canmatrix
 
+logger = logging.getLogger(__name__)
 extension = "py"
 
 
@@ -66,10 +69,18 @@ def get_fmt(signal):  # type: (canmatrix.Signal) -> str
         fmt += "B"
     return fmt
 
+def get_fractional_digits(signal):  # type: (canmatrix.Signal) -> int
+    """Return the number of decimal places that the physical values of the signal need."""
+    return max(0, *(-decimal.Decimal(str(number)).normalize().as_tuple().exponent
+                    for number in (signal.factor, signal.offset)))
+
+
 def signal_field_line(signal):
-    return   u'SignalField("{}", default=0, start={}, size={}, scaling={}, offset={}, unit={}, fmt="{}"),'.format(
+    digits = get_fractional_digits(signal)
+    return   u'SignalField("{}", default=0, start={}, size={}, scaling={}, offset={}, unit={}, fmt="{}"{}),'.format(
         _identifier(signal.name), int(signal.get_startbit(bit_numbering=1)), int(signal.size), signal.factor,
-        signal.offset, _string_literal(signal.unit), get_fmt(signal))
+        signal.offset, _string_literal(signal.unit), get_fmt(signal),
+        ", ndigits={}".format(digits) if digits > 3 else "")  # scapy rounds to 3 digits by default
 
 def dump(db, f, **options):  # type: (canmatrix.CanMatrix, typing.IO, **typing.Any) -> None
     from canmatrix.formats import _validate_multiplex_export
@@ -87,17 +98,23 @@ def dump(db, f, **options):  # type: (canmatrix.CanMatrix, typing.IO, **typing.A
         scapy_decoder += "class " + _identifier(frame.name) + "(SignalPacket):\n"
         scapy_decoder += "    fields_desc = [\n"
 
+        # one such field stops the import of the whole generated module
+        unsupported = [signal for signal in frame.signals if signal.is_float and signal.size != 32]
+        for signal in unsupported:
+            logger.warning("%s.%s is not exported, scapy only supports floats with 32 bits", frame.name, signal.name)
+        signals = [signal for signal in frame.signals if signal not in unsupported]
+
         if frame.is_multiplexed and not frame.is_complex_multiplexed:
             multiplexer = frame.get_multiplexer
             scapy_decoder += u'        ' + signal_field_line(multiplexer) + '\n'
-            for signal in frame.signals:
+            for signal in signals:
                 if signal != multiplexer and signal.mux_val is not None:
                     scapy_decoder += u'        ConditionalField(' + signal_field_line(signal) + ' lambda p: p.{} == {}),\n'.format(_identifier(multiplexer.name), int(signal.mux_val))
                 elif signal != multiplexer:
                     scapy_decoder += u'        ' + signal_field_line(signal) + '\n'
 
         else:
-            for signal in frame.signals:
+            for signal in signals:
                 scapy_decoder += u'        ' + signal_field_line(signal) + '\n'
         scapy_decoder += "    ]\n\n"
 

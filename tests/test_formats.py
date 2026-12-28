@@ -63,6 +63,21 @@ def test_kcd_64_bit_signal_bounds_roundtrip():
     assert (signal.min, signal.max) == (-(2 ** 63), 2 ** 63 - 1)
 
 
+def test_kcd_negative_range_zero_max_roundtrip():
+    frame = canmatrix.Frame("Sample", arbitration_id=canmatrix.ArbitrationId(1), size=2)
+    frame.add_signal(canmatrix.Signal("Negative", start_bit=0, size=8, is_signed=True, min=-100, max=0))
+    frame.add_signal(canmatrix.Signal("Unspecified", start_bit=8, size=8, is_signed=True, min=0, max=0))
+    matrix = CanMatrix()
+    matrix.add_frame(frame)
+    output = io.BytesIO()
+    canmatrix.formats.dump({"Bench": matrix}, output, "kcd")
+
+    reloaded = canmatrix.formats.loads_flat(output.getvalue(), "kcd")
+    # A zero upper bound is significant for a negative range. Keep the
+    # existing treatment of [0, 0] where the reader computes the maximum.
+    assert [(s.min, s.max) for s in reloaded.frames[0].signals] == [(-100, 0), (0, 127)]
+
+
 def test_kcd_one_letter_ecu_roundtrip():
     matrix = canmatrix.CanMatrix()
     matrix.add_ecu(canmatrix.Ecu("A"))

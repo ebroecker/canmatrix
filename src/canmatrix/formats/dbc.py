@@ -138,6 +138,17 @@ def create_comment_string(comment_class, comment_ident, comment, export_encoding
     return comment_string
 
 
+def replace_ecu_names(db, new_names):
+    # type: (canmatrix.CanMatrix, typing.Mapping[str, str]) -> None
+    # frames, signals and environment variables refer to ecus by name
+    for frame in db.frames:
+        frame.transmitters = [new_names.get(name, name) for name in frame.transmitters]
+        for signal in frame.signals:
+            signal.receivers = [new_names.get(name, name) for name in signal.receivers]
+    for env_var in db.env_vars.values():
+        env_var["accessNodes"] = [new_names.get(name, name) for name in env_var["accessNodes"]]
+
+
 def dump(in_db, f, **options):
     # type: (canmatrix.CanMatrix, typing.IO, **typing.Any) -> None
     # create copy because export changes database
@@ -214,16 +225,27 @@ def dump(in_db, f, **options):
     # ECUs
     f.write("BU_: ".encode(dbc_export_encoding, ignore_encoding_errors))
 
+    used_ecu_names = {ecu.name for ecu in db.ecus}
+    short_ecu_names = {}  # type: typing.Dict[str, str]
     for ecu in db.ecus:
         # fix long ecu names:
         if len(ecu.name) > 32:
+            short_name = ecu.name[0:32]
+            suffix = 0
+            while short_name in used_ecu_names:
+                short_name = "{}_{:04d}".format(ecu.name[0:27], suffix)
+                suffix += 1
+            used_ecu_names.add(short_name)
+            short_ecu_names[ecu.name] = short_name
             ecu.add_attribute("SystemNodeLongSymbol",  ecu.name)
-            ecu.name = ecu.name[0:32]
+            ecu.name = short_name
             db.add_ecu_defines("SystemNodeLongSymbol", "STRING")
 
         f.write((ecu.name + " ").encode(dbc_export_encoding, ignore_encoding_errors))
 
     f.write("\n\n".encode(dbc_export_encoding, ignore_encoding_errors))
+
+    replace_ecu_names(db, short_ecu_names)
 
     if write_val_table:
         # ValueTables
@@ -1076,10 +1098,14 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
             long_name = env_var["attributes"]["SystemEnvVarLongSymbol"][1:-1]
             del(env_var["attributes"]["SystemEnvVarLongSymbol"])
             db.env_vars[long_name] = db.env_vars.pop(env_var_name)
+    long_ecu_names = {}  # type: typing.Dict[str, str]
     for ecu in db.ecus:
         if ecu.attributes.get("SystemNodeLongSymbol", None) is not None:
-            ecu.name = ecu.attributes.get("SystemNodeLongSymbol")[1:-1]
+            long_name = ecu.attributes.get("SystemNodeLongSymbol")[1:-1]
+            long_ecu_names[ecu.name] = long_name
+            ecu.name = long_name
             ecu.del_attribute("SystemNodeLongSymbol")
+    replace_ecu_names(db, long_ecu_names)
     for frame in db.frames:
         frame.cycle_time = int(float(frame.attributes.get("GenMsgCycleTime", 0)))
         if frame.attributes.get("SystemMessageLongSymbol", None) is not None:

@@ -12,6 +12,7 @@ from canmatrix.Signal import Signal
 from canmatrix.ArbitrationId import ArbitrationId
 from canmatrix.Ecu import Ecu
 from canmatrix.compare import compare_db
+from canmatrix.FloatFactory import FloatFactory
 import canmatrix.formats
 
 EXPORT_ALL_OPTIONS = {"json": {"jsonExportAll": True}, "yaml": {"yamlExportAll": True}}
@@ -124,6 +125,41 @@ def test_native_numbers_round_trip(export_type, options):
     assert new_signal.min == Decimal("0.7")
     assert new_signal.max == Decimal("20.3")
     assert new_signal.initial_value == Decimal("1.1")
+
+
+@pytest.mark.parametrize("export_type, options", [
+    ("json", {"jsonExportAll": True, "jsonNativeTypes": True}),
+    ("yaml", {"yamlExportAll": True}),
+])
+def test_native_whole_numbers_round_trip(export_type, options):
+    # exact in a float, but the shortest text of this float is 1.152921504606847e+18
+    number = 2 ** 60
+    matrix = CanMatrix()
+    frame = Frame(name="test_frame", arbitration_id=ArbitrationId(0x123), size=8)
+    frame.add_signal(Signal(name="counter", start_bit=0, size=64, is_signed=True, factor=number, offset=-number,
+                            min=-number, max=2 * number, initial_value=number))
+    matrix.add_frame(frame)
+    out_file = io.BytesIO()
+    canmatrix.formats.dump(matrix, out_file, export_type, **options)
+    new_signal = canmatrix.formats.loads_flat(out_file.getvalue(), export_type).frames[0].signal_by_name("counter")
+    assert new_signal.factor == new_signal.initial_value == number
+    assert new_signal.offset == new_signal.min == -number
+    assert new_signal.max == 2 * number
+
+
+@pytest.mark.parametrize("text, export_type", [
+    (b'{"messages": [{"name": "F", "id": 1, "length": 8, "signals": [{"name": "S", "start_bit": 0,'
+     b' "bit_length": 8, "factor": 0.1, "min": 0.0, "max": 0.3, "initial_value": 0.3}]}]}', export_type)
+    for export_type in ("json", "yaml")  # yaml can read json
+])
+def test_initial_value_with_float_factory(text, export_type):
+    float_factory = FloatFactory.get_float_factory()
+    try:
+        signal = canmatrix.formats.loads_flat(text, export_type, float_factory=float).frames[0].signals[0]
+        # not above the maximum, which would be replaced by the minimum
+        assert signal.phys2raw() == 3
+    finally:
+        FloatFactory.set_float_factory(float_factory)
 
 
 @pytest.mark.parametrize("export_type", ["json", "yaml"])

@@ -1814,6 +1814,9 @@ def get_signals(signal_array, frame, ea, multiplex_id, float_factory, bit_offset
             (is_signed, is_float) = eval_type_of_signal(type_encoding, None, ea)
 
         unit_element = ea.follow_ref(isignal, "UNIT-REF")
+        physical_props = ea.get_child(system_signal, "PHYSICAL-PROPS")
+        if unit_element is None and physical_props is not None:
+            unit_element = ea.follow_ref(physical_props, "UNIT-REF")
         display_name = ea.get_child(unit_element, "DISPLAY-NAME")
         if display_name is not None:
             signal_unit = display_name.text or ""

@@ -110,16 +110,19 @@ def split_comment(line):
     return line.strip(), ""
 
 
-def create_signal(db, signal, enum_name=None):
-    # type: (canmatrix.CanMatrix, canmatrix.Signal, typing.Optional[str]) -> str
+BASE_TYPES = ('unsigned', 'bit', 'raw', 'signed', 'float', 'double', 'char', 'string')
+
+
+def create_signal(db, signal, enum_name=None, type_name=None):
+    # type: (canmatrix.CanMatrix, canmatrix.Signal, typing.Optional[str], typing.Optional[str]) -> str
     output = ""
     quote_name = not signal.name.isidentifier()
     if quote_name:
         output += 'Var="%s" ' % signal.name
     else:
         output += "Var=%s " % signal.name
-    if signal.type_label:
-        output += signal.type_label + " "
+    if type_name or signal.type_label:
+        output += (type_name or signal.type_label) + " "
     elif signal.is_float:
         output += "double " if signal.size == 64 else "float "
     elif signal.is_signed:
@@ -158,7 +161,7 @@ def create_signal(db, signal, enum_name=None):
         output += "/p:%d " % (int(display_decimal_places))
 
     if len(signal.values) > 0:
-        output += "/e:%s " % (enum_name or signal.enumeration or signal.name)
+        output += "/e:%s " % (get_enum_name(signal) if enum_name is None else enum_name)
 
 
     default = signal.initial_value  # type: ignore
@@ -181,18 +184,36 @@ def format_enum_values(values):  # type: (typing.Mapping[int, str]) -> str
     return ', '.join('{}="{}"'.format(*item) for item in sorted(values.items()))
 
 
-def add_signal_enum(enum_dict, signal):
-    # type: (typing.MutableMapping[str, str], canmatrix.Signal) -> typing.Optional[str]
+def get_enum_name(signal):  # type: (canmatrix.Signal) -> str
+    return signal.name if signal.enumeration is None else signal.enumeration
+
+
+def add_signal_enums(enum_dict, signal):
+    # type: (typing.MutableMapping[str, str], canmatrix.Signal) -> typing.Tuple[typing.Optional[str], ...]
     """
-    Add the value table of the signal to enum_dict and return the name of the enum.
+    Add the value table of the signal to enum_dict.
+
+    Return the name of the enum and, if the type of the signal is an enum, the name of
+    the type. The type takes precedence on load, so it needs the values of the signal too.
+    """
+    if len(signal.values) == 0:
+        return None, None
+    enum_values = format_enum_values(signal.values)
+    enum_name = add_enum(enum_dict, get_enum_name(signal), enum_values)
+    if not signal.type_label or signal.type_label in BASE_TYPES:
+        return enum_name, None
+    return enum_name, add_enum(enum_dict, signal.type_label, enum_values)
+
+
+def add_enum(enum_dict, base_name, enum_values):
+    # type: (typing.MutableMapping[str, str], str, str) -> str
+    """
+    Add the value table to enum_dict and return the name of the enum.
 
     Signals can share a name but have different value tables. The name of an enum is
     unique in a .sym file, so a number is appended if the name is used by another table.
     """
-    if len(signal.values) == 0:
-        return None
-    enum_values = format_enum_values(signal.values)
-    base_name = enum_name = signal.enumeration or signal.name
+    enum_name = base_name
     number = 1
     while enum_dict.setdefault(enum_name, enum_values) != enum_values:
         number += 1
@@ -318,7 +339,7 @@ Title=\"{}\"
                     if found == 1:
                         for signal in frame.signals:
                             if signal.multiplex == i or signal.multiplex is None:
-                                mux_out += create_signal(db, signal, add_signal_enum(enum_dict, signal))
+                                mux_out += create_signal(db, signal, *add_signal_enums(enum_dict, signal))
                         output += mux_out + "\n"
 
             else:
@@ -329,7 +350,7 @@ Title=\"{}\"
                 if frame.cycle_time != 0:
                     output += "CycleTime=" + str(frame.effective_cycle_time) + "\n"
                 for signal in frame.signals:
-                    output += create_signal(db, signal, add_signal_enum(enum_dict, signal))
+                    output += create_signal(db, signal, *add_signal_enums(enum_dict, signal))
                 output += "\n"
     enums += '\n'.join(sorted("enum {}({})".format(*item) for item in enum_dict.items()))
     # write output file

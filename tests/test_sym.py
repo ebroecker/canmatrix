@@ -395,6 +395,92 @@ def test_export_keeps_different_value_tables_with_the_same_name():
     }
 
 
+def test_export_changed_values_of_signals_with_an_enum_as_type():
+    matrix = canmatrix.formats.sym.load(io.BytesIO(b'''\
+FormatVersion=5.0 // Do not edit this line!
+Title="An Example Title"
+
+{ENUMS}
+enum State(0="Off", 1="Idle")
+
+{SENDRECEIVE}
+
+[Engine]
+ID=001h
+DLC=8
+Var=Engine State 0,2
+Var=State State 2,2
+Var=Pump State 4,2
+
+[Gear]
+ID=002h
+DLC=8
+Mux=Forward 0,2 1
+Var=Mode State 2,2
+'''))
+    assert matrix.load_errors == []
+    changed = {"State": {0: "On", 1: "Run"}, "Pump": {0: "Closed", 1: "Open"}}
+    for name, values in changed.items():
+        matrix.frames[0].signal_by_name(name).values = values
+    matrix.frames[1].signal_by_name("Mode").values = {0: "Eco", 1: "Sport"}
+
+    for _ in range(2):  # the second export doesn't need another enum
+        f_out = io.BytesIO()
+        canmatrix.formats.sym.dump(matrix, f_out)
+        matrix = canmatrix.formats.sym.load(io.BytesIO(f_out.getvalue()))
+
+        assert matrix.load_errors == []
+        assert {signal.name: signal.values for signal in matrix.frames[0].signals} == {
+            "Engine": {0: "Off", 1: "Idle"}, **changed}
+        assert [signal.type_label for signal in matrix.frames[0].signals] == ["State", "State_2", "State_3"]
+        assert matrix.frames[1].signal_by_name("Mode").values == {0: "Eco", 1: "Sport"}
+
+
+def test_export_keeps_the_type_of_signals_with_values():
+    text = b'''\
+FormatVersion=5.0 // Do not edit this line!
+Title="An Example Title"
+
+{ENUMS}
+enum Other(0="Off", 1="Idle")
+enum State(0="Off", 1="Idle")
+
+{SENDRECEIVE}
+
+[Engine]
+ID=001h
+DLC=8
+Var=signed State 0,8
+Var=Pump State 8,2 /e:Other
+Var=Level signed 16,8 /e:Other
+'''
+    for _ in range(3):
+        matrix = canmatrix.formats.sym.load(io.BytesIO(text))
+        assert matrix.load_errors == []
+        assert [(signal.type_label, signal.is_signed) for signal in matrix.frames[0].signals] == [
+            ("State", False), ("State", False), ("signed", True)]
+        assert all(signal.values == {0: "Off", 1: "Idle"} for signal in matrix.frames[0].signals)
+        assert matrix.frames[0].signal_by_name("Pump").enumeration == "Other"
+        f_out = io.BytesIO()
+        canmatrix.formats.sym.dump(matrix, f_out)
+        text = f_out.getvalue()
+
+
+def test_export_empty_enumeration_name():
+    matrix = CanMatrix()
+    frame = Frame("Engine", arbitration_id=1, size=8)
+    frame.add_signal(Signal("Engine State", size=2, is_signed=False, enumeration="", values={0: "Off"}))
+    matrix.add_frame(frame)
+
+    f_out = io.BytesIO()
+    canmatrix.formats.sym.dump(matrix, f_out)
+    new_matrix = canmatrix.formats.sym.load(io.BytesIO(f_out.getvalue()))
+
+    assert new_matrix.load_errors == []
+    assert new_matrix.frames[0].signals[0].values == {0: "Off"}
+    assert new_matrix.frames[0].signals[0].enumeration == ""
+
+
 
 def test_types_read():
     f = io.BytesIO('''\

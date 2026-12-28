@@ -1,0 +1,118 @@
+# -*- coding: utf-8 -*-
+import struct
+import textwrap
+
+import pytest
+
+import canmatrix.formats
+
+pytest.importorskip("canopen")
+
+
+def load_objects(*objects):
+    """Load an EDS file with (index, name, data type) variables, which are all mapped to one transmit PDO."""
+    pdo_objects = [0x1800, 0x1A00]
+    lines = [
+        "[DeviceInfo]",
+        "ProductName=Device",
+        "[MandatoryObjects]",
+        "SupportedObjects=0",
+        "[OptionalObjects]",
+        "SupportedObjects={}".format(len(pdo_objects)),
+    ]
+    lines += ["{}=0x{:04X}".format(i, index) for i, index in enumerate(pdo_objects, 1)]
+    lines += ["[ManufacturerObjects]", "SupportedObjects={}".format(len(objects))]
+    lines += ["{}=0x{:04X}".format(i, obj[0]) for i, obj in enumerate(objects, 1)]
+    lines.append(textwrap.dedent("""\
+        [1800]
+        ParameterName=TPDO 1
+        ObjectType=0x9
+        SubNumber=2
+        [1800sub0]
+        ParameterName=Highest sub-index supported
+        ObjectType=0x7
+        DataType=0x0005
+        AccessType=ro
+        DefaultValue=1
+        [1800sub1]
+        ParameterName=COB-ID used by TPDO
+        ObjectType=0x7
+        DataType=0x0007
+        AccessType=rw
+        DefaultValue=0x181
+        [1A00]
+        ParameterName=TPDO 1 mapping
+        ObjectType=0x9
+        SubNumber={}
+        [1A00sub0]
+        ParameterName=Number of mapped objects
+        ObjectType=0x7
+        DataType=0x0005
+        AccessType=rw
+        DefaultValue={}""").format(len(objects) + 1, len(objects)))
+    for i, (index, name, data_type, size) in enumerate(objects, 1):
+        lines.append(textwrap.dedent("""\
+            [1A00sub{:X}]
+            ParameterName=Mapped object {}
+            ObjectType=0x7
+            DataType=0x0007
+            AccessType=rw
+            DefaultValue=0x{:04X}00{:02X}
+            [{:04X}]
+            ParameterName={}
+            ObjectType=0x7
+            DataType=0x{:04X}
+            AccessType=ro
+            PDOMapping=1""").format(i, i, index, size, index, name, data_type))
+    return canmatrix.formats.loads_flat("\n".join(lines).encode("ascii"), import_type="eds")
+
+
+@pytest.mark.parametrize("data_type, size, is_signed, is_float", (
+    (0x01, 1, False, False),
+    (0x02, 8, True, False),
+    (0x03, 16, True, False),
+    (0x04, 32, True, False),
+    (0x05, 8, False, False),
+    (0x06, 16, False, False),
+    (0x07, 32, False, False),
+    (0x08, 32, True, True),
+    (0x10, 24, True, False),
+    (0x11, 64, True, True),
+    (0x12, 40, True, False),
+    (0x13, 48, True, False),
+    (0x14, 56, True, False),
+    (0x15, 64, True, False),
+    (0x16, 24, False, False),
+    (0x18, 40, False, False),
+    (0x19, 48, False, False),
+    (0x1A, 56, False, False),
+    (0x1B, 64, False, False),
+))
+def test_data_types(data_type, size, is_signed, is_float):
+    matrix = load_objects((0x2000, "Value", data_type, size))
+    for frame_name in ("SDO_receive", "SDO_transmit", "TPDO_1"):
+        signal = matrix.frame_by_name(frame_name).signal_by_name("Value")
+        assert (signal.size, signal.is_signed, signal.is_float) == (size, is_signed, is_float)
+        if not is_float:
+            assert signal.min == (-2 ** (size - 1) if is_signed else 0)
+            assert signal.max == 2 ** (size - is_signed) - 1
+
+
+@pytest.mark.parametrize("data_type", (0x0C, 0x0D))
+def test_time_types_are_only_loaded_in_pdos(data_type):
+    matrix = load_objects((0x2000, "Time", data_type, 48))
+    assert matrix.frame_by_name("SDO_receive").signal_by_name("Time") is None
+    assert matrix.frame_by_name("TPDO_1").signal_by_name("Time").size == 48
+
+
+def test_decode_pdo():
+    matrix = load_objects(
+        (0x2000, "Temperature", 0x02, 8),
+        (0x2001, "Pressure", 0x08, 32),
+        (0x2002, "Running", 0x01, 1),
+    )
+    frame = matrix.frame_by_name("TPDO_1")
+    decoded = frame.decode(struct.pack("<bfB", -40, 1.5, 1))
+    assert decoded["Temperature"].phys_value == -40
+    assert decoded["Pressure"].phys_value == 1.5
+    assert decoded["Running"].phys_value == 1

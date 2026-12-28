@@ -51,8 +51,8 @@ $ python -m canmatrix.cli.convert [args]
 
 To show help message/usage call ::
 
-    $ canconvert -h
     $ canconvert --help
+    $ cancompare --help
 
 
 Another arguments are ::
@@ -101,9 +101,9 @@ Thus the target ``target.dbc`` may in this case be called ``BUS-NAME-IN-ARXML_ta
 There will be one target ``.dbc`` for each database in ``.arxml``.
 
 Note: in case of ``.arxml`` CAN Frames can be in the Container PDU format.
-In this case by default all PDU contained frame are converted to multiplexed frame.
-This can be avoided with ``--ignorePduContainer/--no-ignorePduContainer`` option and
-PDU contained frames will be dropped
+By default, all PDU-contained frames are converted to multiplexed frames.
+With ``--ignorePduContainer`` these frames are dropped instead;
+``--no-ignorePduContainer`` selects the default conversion behavior.
 
 You can even convert to the same format:
 
@@ -159,7 +159,7 @@ will delete the attributes ``GenMsgCycleTime`` and ``MyAttrib`` from all frames 
     $ canconvert --recalcDLC=max source.dbc target.dbc
 
 this will recalculate DLC for each frame in ``source.dbc``.
-In ``target.dlc``  the same DLC like in ``source.dbc`` will be stored, except the calculated DLC is bigger.
+In ``target.dbc``  the same DLC like in ``source.dbc`` will be stored, except the calculated DLC is bigger.
 Than the calculated DLC will be stored.
 
 **recalculate DLC:**
@@ -169,7 +169,7 @@ Than the calculated DLC will be stored.
     $ canconvert --recalcDLC=force source.dbc target.dbc
 
 this will recalculate DLC for each frame in ``source.dbc``.
-In ``target.dlc`` the calculated DLC will be stored independently from ``source.dbc``.
+In ``target.dbc`` the calculated DLC will be stored independently from ``source.dbc``.
 
 **delete unneeded/obsolete defines:**
 
@@ -177,24 +177,24 @@ In ``target.dlc`` the calculated DLC will be stored independently from ``source.
 
     $ canconvert --deleteObsoleteDefines source.dbc target.dbc
 
-this will remove all defines which no attribute exist for in ``source.dbc`` and store the result in ``target.dlc``.
+this will remove all defines which no attribute exist for in ``source.dbc`` and store the result in ``target.dbc``.
 
 **delete ECU:**
 
 ::
 
-    $ canconvert --deleteECU=myEcu,myEcu2 source.dbc target.dbc
+    $ canconvert --deleteEcu=myEcu,myEcu2 source.dbc target.dbc
 
-this will remove ECUs ``myEcu`` and ``myEcu2`` in ``source.dbc`` and store the result in ``target.dlc``.
+this will remove ECUs ``myEcu`` and ``myEcu2`` in ``source.dbc`` and store the result in ``target.dbc``.
 
 **rename ECU:**
 
 ::
 
-    $ canconvert --renameECU=myEcu:myNewEcu,myEcu2:myNewEcu2 source.dbc target.dbc
+    $ canconvert --renameEcu=myEcu:myNewEcu,myEcu2:myNewEcu2 source.dbc target.dbc
 
 this will load ``source.dbc`` and rename ECU ``myEcu`` in ``myNewEcu``  and ``myEcu2`` in ``myNewEcu2``.
-The result is stored in ``target.dlc``.
+The result is stored in ``target.dbc``.
 
 **delete Frame:**
 
@@ -202,7 +202,7 @@ The result is stored in ``target.dlc``.
 
     $ canconvert --deleteFrame=myFrame,myFrame2 source.dbc target.dbc
 
-this will remove frames ``myFrame`` and ``myFrame2`` in ``source.dbc`` and store the result in ``target.dlc``.
+this will remove frames ``myFrame`` and ``myFrame2`` in ``source.dbc`` and store the result in ``target.dbc``.
 
 **rename Frame:**
 
@@ -211,7 +211,7 @@ this will remove frames ``myFrame`` and ``myFrame2`` in ``source.dbc`` and store
     $ canconvert --renameFrame=myFrame:myNewFrame,myFrame2:myNewFrame2 source.dbc target.dbc
 
 this will load ``source.dbc`` and rename frames ``myFrame`` in ``myNewFrame``  and ``myFrame2`` in ``myNewFrame2``.
-The result is stored in ``target.dlc``.
+The result is stored in ``target.dbc``.
 
 **compress Frame:**
 
@@ -223,7 +223,7 @@ this will load ``source.dbc`` and compress frames ``myFrame`` in ``myFrame2``  a
 compress means, it tries to fill gaps between signals.
 Works only for frames which have only big_endian signals or frames which have only little_endian singals
 Frame name could be * which will compress all frames
-The result is stored in ``target.dlc``.
+The result is stored in ``target.dbc``.
 
 
 **delete Signal:**
@@ -232,7 +232,7 @@ The result is stored in ``target.dlc``.
 
     $ canconvert --deleteSignal=mySignal,mySignal2 source.dbc target.dbc
 
-this will remove signales ``mySignal`` and ``mySignal2`` in ``source.dbc`` and store the result in ``target.dlc``.
+this will remove signales ``mySignal`` and ``mySignal2`` in ``source.dbc`` and store the result in ``target.dbc``.
 
 **rename Signal:**
 
@@ -241,13 +241,13 @@ this will remove signales ``mySignal`` and ``mySignal2`` in ``source.dbc`` and s
     $ canconvert --renameSignal=mySignal:myNewSignal,mySignal2:myNewSignal2 source.dbc target.dbc
 
 this will load ``source.dbc`` and rename signals ``mySignal`` in ``myNewSignal``  and ``mySignal2`` in ``myNewSignal2``.
-The result is stored in ``target.dlc``.
+The result is stored in ``target.dbc``.
 
 ::
 
   $ canconvert --signalNameFromAttrib=CompuMethodName source.ARXML target.dbc
 
-this will load ``source.arxml`` and create ``target.dlc`` while all signals are named from CompuMethodName in ARXML.
+this will load ``source.arxml`` and create ``target.dbc`` while all signals are named from CompuMethodName in ARXML.
 Also known values from ARXML are SysSignalName and ISignalName
 
 **canFD:**
@@ -256,15 +256,13 @@ Also known values from ARXML are SysSignalName and ISignalName
 
     $ canconvert --setFrameFd=myFrame,myFrame2 source.dbc target.dbc
 
-this will set frame-type of  ``myFrame`` and ``myFrame2`` in ``source.dbc`` to CANFD and store the result in ``target.dlc``
-                        list) Syntax: --setFrameFd=myFrame1,mySecondFrame
+this will set frame-type of  ``myFrame`` and ``myFrame2`` in ``source.dbc`` to CANFD and store the result in ``target.dbc``
 
 ::
 
     $ canconvert --unsetFrameFd=myFrame,myFrame2 source.dbc target.dbc
 
-this will set frame-type of  ``myFrame`` and ``myFrame2`` in ``source.dbc`` to normal (not FD) and store the result in ``target.dlc``
-                        list) Syntax: --unsetFrameFd=myFrame1,mySecondFrame
+this will set frame-type of  ``myFrame`` and ``myFrame2`` in ``source.dbc`` to normal (not FD) and store the result in ``target.dbc``
 
 
 Extract and Merge:
@@ -331,17 +329,19 @@ Merges REAR_FRAME out of ``second.dbc`` with ``source.dbc`` and store result in 
 
 ::
 
-    $ canconvert --merge=second.dbc:ecu=REAR_ECU:ecu=FRONT_ECU:frame=FRAME1:FRAME=FRAME2 source.dbc target.dbc
+    $ canconvert --merge=second.dbc:ecu=REAR_ECU:ecu=FRONT_ECU:frame=FRAME1:frame=FRAME2 source.dbc target.dbc
 
 Merges REAR_ECU and FRONT_ECU and FRAME1 and FRAME2 out of ``second.dbc`` with ``source.dbc`` and store result in ``target.dbc``.
 
 
-Commandline overview
-____________________
+Selected canconvert options
+___________________________
 
-* all formats support im-/export of signals and frames
+This section lists selected options, not a complete reference. Available
+formats depend on the installed extras; see :doc:`formats`. The authoritative
+and complete option list is printed by ``canconvert --help``.
 
-  -h, --help
+  --help
 
 			show help message and exit
 
@@ -480,31 +480,102 @@ ____________________
 
   --xlsMotorolaBitFormat
 
-                        Excel format for startbit of motorola coded signals. Valid values: msb, lsb, msbreverse default msbreverse. [more about starbits...](https://github.com/ebroecker/canmatrix/wiki/signal-Byteorder)
+                        Excel format for startbit of motorola coded signals. Valid values: msb, lsb, msbreverse; default msbreverse. `More about start bits <https://github.com/ebroecker/canmatrix/wiki/signal-Byteorder>`_.
 
 * csv/xls/xlsx:
 
-  --additionalSignalAttributes//--additionalFrameAttributes
-                        append additional signal/frame-colums to csv, example:
+  --additionalSignalAttributes
+                        append additional signal columns to CSV/XLS(X), for example:
                         is_signed,attributes["GenSigStartValue"]
+  --additionalFrameAttributes
+                        append additional frame columns to CSV/XLS(X), for example: is_fd
 
 
 
 * arxml:
 
   --arxmlIgnoreClusterInfo
-                        Ignore any can cluster info from arxml; Import all frames in one matrix default 0
+                        ignore CAN cluster information and import all frames into one matrix; default False
   --arxmlExportVersion
-                        Ignore any can cluster info from arxml; set arxml version to either 3.2.3 or 4.1.0, default is 3.2.3 
+                        set the output AUTOSAR version; supported values are 3.2.3 and 4.1.0; default 4.1.0
+  --preferred-languages
+                        priority for multilingual comments and descriptions; default EN,DE
 
-
-* yaml
-* scapy
-* lua
 * json:
 
- --jsonExportCanard
+  --jsonExportCanard
+                        export the Canard-compatible JSON representation
+  --jsonExportAll
+                        export the complete matrix representation
+  --jsonMotorolaBitFormat
+                        start bit format for Motorola signals: msb, lsb or msbreverse; default lsb
+  --jsonNativeTypes
+                        use native JSON numbers instead of strings for decimal values
 
-                        Export Canard compatible json format
+* yaml:
 
- --jsonMotorolaBitFormat
+  --yamlExportAll
+                        export the complete matrix representation
+  --yamlMotorolaBitFormat
+                        start bit format for Motorola signals: msb, lsb or msbreverse; default lsb
+  --yamlNativeTypes
+                        use native YAML numbers instead of strings for decimal values; default True
+  --yamlFrameIdAsHex
+                        export frame IDs as hexadecimal strings; default False
+
+* ldf:
+
+  LDF has no format-specific command-line options. The importer is selected
+  automatically for files ending in ``.ldf`` or explicitly with
+  ``--input_format ldf`` (short form: ``-i ldf``). General input, output and
+  manipulation options can be combined with it, for example::
+
+      canconvert --input_format ldf source.ldf target.dbc
+
+  LDF supports import only. It requires the ``ldf`` extra
+  (``python -m pip install "canmatrix[ldf]"``).
+
+* eds:
+
+  --edsImportEncoding
+                        import charset for EDS; default iso-8859-1
+  --edsNode
+                        node ID for EDS; default 1
+
+* scapy and lua:
+
+  These exporters use the common input, output and manipulation options. See
+  :doc:`formats` for examples.
+
+Complete option reference
+_________________________
+
+The complete and current ``canconvert`` option list, including manipulation,
+validation, encoding and format-specific options, is available with::
+
+    canconvert --help
+
+Cancompare options
+__________________
+
+.. list-table::
+   :header-rows: 1
+
+   * - Option
+     - Meaning
+   * - ``-v``, ``--verbose``
+     - Increase output verbosity.
+   * - ``-s``, ``--silent``
+     - Only print errors.
+   * - ``-f``, ``--frames``
+     - List frame names which occur in only one matrix. Cannot be combined with ``--output``.
+   * - ``-c``, ``--comments``
+     - Include comment differences.
+   * - ``-a``, ``--attributes``
+     - Include attribute differences.
+   * - ``-t``, ``--valueTable``
+     - Ignore value-table differences.
+   * - ``-o``, ``--output FILE``
+     - Also write an XLSX report. FILE must end in ``.xlsx`` and requires the ``xlsx`` extra.
+   * - ``--help``
+     - Show the complete command help.

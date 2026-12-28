@@ -84,7 +84,9 @@ def encode_define(name, define):  # type: (str, Define) -> str
     if define.type == "ENUM":
         values = ','.join('"%s"' % value for value in define.values)
         return '"%s",ENUM,"%s",%s\n' % (name, define.defaultValue or "", values)
-    return '"' + name + '",' + define.definition.replace(' ', ',') + ',' + default_val + '\n'
+    if define.type != "STRING":
+        logger.warning("dbf export of attribute type %s not supported; replaced by STRING", define.definition)
+    return '"%s",STRING,%s\n' % (name, define.defaultValue or "")
 
 
 def decode_comment(text):  # type: (str) -> str
@@ -397,7 +399,9 @@ def dump(mydb, f, **options):
     db.enum_attribs_to_keys()
     if len(db.signals) > 0:
         free_signals_dummy_frame = Frame("VECTOR__INDEPENDENT_SIG_MSG")
-        free_signals_dummy_frame.arbitration_id = ArbitrationId(id=0x40000000, extended=True)
+        # set arbitration id manualy, constructor would not allow this special id
+        free_signals_dummy_frame.arbitration_id.extended = True
+        free_signals_dummy_frame.arbitration_id.id = 0x40000000
         free_signals_dummy_frame.signals = db.signals
         db.add_frame(free_signals_dummy_frame)
 
