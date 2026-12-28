@@ -103,6 +103,7 @@ def to_dict(db, export_all=False, native_types=False, motorola_bit_format="lsb",
                               "id": hex(frame.arbitration_id.id) if frame_id_as_hex else int(frame.arbitration_id.id),
                               "is_extended_frame": frame.arbitration_id.extended,
                               "is_fd": frame.is_fd,
+                              "length": frame.size,
                               "signals": symbolic_signals}
             frame_attributes = {
                 attr: frame.attribute(attr)
