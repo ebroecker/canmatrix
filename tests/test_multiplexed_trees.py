@@ -29,7 +29,6 @@ def assert_decode_encode_roundtrip(frame, payload, expected_names):
     assert set(decoded) == set(expected_names)
     values = raw_values(decoded)
     assert frame.encode(values) == payload
-    assert frame.encode(values) == payload
     return values
 
 
@@ -146,7 +145,7 @@ def test_sibling_selectors_under_one_parent_are_all_processed():
         frame.encode({"root": 1, "selector_a": None, "selector_b": 1})
 
 
-def test_deep_nesting_uses_iterative_tree_traversal():
+def test_deep_nesting():
     depth = 20
     frame = Frame("deep", size=depth + 2)
     frame.add_signal(make_root("root", 0))
@@ -183,6 +182,19 @@ def test_static_signals_remain_active_in_every_multiplex_branch():
     assert_decode_encode_roundtrip(frame, bytes([0, 0, 9]), {"root", "static"})
 
 
+def test_legacy_single_parent_conditions_are_not_rewritten():
+    frame = Frame("legacy", size=2)
+    frame.add_signal(make_root("root", 0))
+    leaf = frame.add_signal(Signal(
+        "leaf", start_bit=8, size=8, is_signed=False, multiplex=1))
+    leaf.muxer_for_signal = "root"
+
+    assert leaf.get_multiplexer_conditions()[0].parent == "root"
+    assert leaf.multiplexer_conditions == []
+    assert_decode_encode_roundtrip(frame, bytes([1, 7]), {"root", "leaf"})
+    assert leaf.multiplexer_conditions == []
+
+
 def test_named_values_are_accepted_for_root_and_nested_selectors():
     frame = Frame("named", size=3)
     root = make_root("root", 0)
@@ -216,6 +228,32 @@ def test_overlap_in_exclusive_branches_is_allowed_but_active_conflict_is_not():
         frame.encode({"root_a": 1, "root_b": 1, "leaf_a": 7, "leaf_b": 8})
     with pytest.raises(MultiplexConflictError):
         frame.decode(bytes([1, 1, 7]))
+
+
+def test_overlap_within_one_active_branch_is_rejected():
+    frame = Frame("shared_branch", size=2)
+    frame.add_signal(make_root("root", 0))
+    for name in ("leaf_a", "leaf_b"):
+        leaf = Signal(name, start_bit=8, size=8, is_signed=False)
+        leaf.add_multiplexer_condition("root", [[1, 2]])
+        frame.add_signal(leaf)
+
+    with pytest.raises(MultiplexConflictError):
+        frame.encode({"root": 1, "leaf_a": 7, "leaf_b": 8})
+    with pytest.raises(MultiplexConflictError):
+        frame.decode(bytes([1, 7]))
+
+
+def test_overlap_with_static_signal_is_rejected():
+    frame = Frame("shared_static", size=2)
+    frame.add_signal(make_root("root_a", 0))
+    frame.add_signal(make_root("root_b", 8))
+    frame.add_signal(Signal("static", start_bit=0, size=8, is_signed=False))
+
+    with pytest.raises(MultiplexConflictError):
+        frame.encode({"root_a": 1, "root_b": 0, "static": 7})
+    with pytest.raises(MultiplexConflictError):
+        frame.decode(bytes([1, 0]))
 
 
 def test_missing_parent_duplicate_selector_and_cycle_are_rejected():
@@ -275,6 +313,11 @@ def test_multi_parent_and_conditions_and_legacy_view():
     assert condition_tuples(leaf) == [("M1", [[1, 2]]), ("M2", [[3, 4]])]
     assert leaf.muxer_for_signal is None
     assert leaf.mux_val_grp == []
+    assert leaf.mux_val is None
+    assert leaf.multiplexer_value_in_range(1, parent="M1")
+    assert not leaf.multiplexer_value_in_range(1, parent="M2")
+    with pytest.raises(ValueError, match="parent is required"):
+        leaf.multiplexer_value_in_range(1)
 
     assert set(frame.decode(bytes([1, 3, 9]))) == {"M1", "M2", "leaf"}
     assert set(frame.decode(bytes([1, 4, 9]))) == {"M1", "M2", "leaf"}

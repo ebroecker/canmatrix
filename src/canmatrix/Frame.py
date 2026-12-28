@@ -659,82 +659,53 @@ class Frame(object):
     def _selector_raw_value(signal, value):
         return signal.phys2raw(value) if isinstance(value, str) else value
 
-    def _active_multiplex_signals(self, index, raw_values, data=None):
+    def _resolve_active_multiplex_signals(self, index, raw_value):
         conditions = index["conditions"]
-        children = index["children"]
-        active = {id(signal) for signal in children[None]}
-        active_selectors = {signal.name for signal in index["roots"]}
-        queue = list(index["roots"])
-        cursor = 0
+        parents = {signal.name: signal for signal in index["selectors"]}
+        active_cache = {}
 
-        while cursor < len(queue):
-            parent = queue[cursor]
-            cursor += 1
-            for signal in children.get(parent.name, []):
-                if id(signal) in active:
-                    continue
-                signal_conditions = conditions[id(signal)]
-                if not all(
-                    condition.parent in active_selectors
-                    and condition.matches(raw_values.get(condition.parent))
-                    for condition in signal_conditions
-                ):
-                    continue
-                if signal.is_multiplexer and signal.name not in raw_values:
-                    if data is None or signal.name not in data or data[signal.name] is None:
-                        raise MissingMuxSignal(
-                            "Missing value for multiplexer {} in frame {}".format(
-                                signal.name, self.name))
-                    raw_values[signal.name] = self._selector_raw_value(
-                        signal, data[signal.name])
-                active.add(id(signal))
-                if signal.is_multiplexer:
-                    active_selectors.add(signal.name)
-                    queue.append(signal)
+        def is_active(signal):
+            key = id(signal)
+            if key not in active_cache:
+                active_cache[key] = all(
+                    is_active(parents[condition.parent])
+                    and condition.matches(raw_value(parents[condition.parent]))
+                    for condition in conditions[key]
+                )
+            return active_cache[key]
 
-        return active
+        return {id(signal) for signal in self.signals if is_active(signal)}
 
     def _validate_active_multiplex_layout(self, active, index):
-        roots = {id(signal): signal.name for signal in index["roots"]}
+        """Keep legacy simple-mux packing and reject overlaps in extended trees."""
         conditions = index["conditions"]
-        strict = (
-            len(index["roots"]) > 1
-            or any(
-                signal.is_multiplexer and conditions[id(signal)]
-                for signal in index["selectors"]
-            )
-            or any(len(signal_conditions) > 1 for signal_conditions in conditions.values())
-            or any(
-                len(condition.value_ranges) != 1
-                or condition.value_ranges[0][0] != condition.value_ranges[0][1]
+        simple_legacy_layout = (
+            len(index["roots"]) == 1
+            and all(not conditions[id(signal)] for signal in index["selectors"])
+            and all(
+                len(signal_conditions) <= 1
+                and all(
+                    len(condition.value_ranges) == 1
+                    and condition.value_ranges[0][0] == condition.value_ranges[0][1]
+                    for condition in signal_conditions
+                )
                 for signal_conditions in conditions.values()
-                for condition in signal_conditions
-                if condition.value_ranges
             )
         )
-
-        def branch(signal):
-            signal_conditions = conditions[id(signal)]
-            if signal_conditions:
-                return frozenset(condition.parent for condition in signal_conditions)
-            if id(signal) in roots:
-                return frozenset([roots[id(signal)]])
-            return frozenset()
+        if simple_legacy_layout:
+            return
 
         for bit_signals in self.get_frame_layout():
-            active_signals = []
-            for signal in bit_signals:
-                if id(signal) in active and all(signal is not other for other in active_signals):
-                    active_signals.append(signal)
-            branches = {branch(signal) for signal in active_signals}
-            non_static_branches = [item for item in branches if item]
-            conflict = len(active_signals) > 1 and (
-                strict or len(set(non_static_branches)) > 1
-            )
-            if conflict:
+            active_signals = {
+                id(signal): signal
+                for signal in bit_signals
+                if id(signal) in active
+            }
+            if len(active_signals) > 1:
                 raise MultiplexConflictError(
                     "Overlapping simultaneously active signals in frame {}: {}".format(
-                        self.name, ", ".join(signal.name for signal in active_signals)))
+                        self.name, ", ".join(
+                            signal.name for signal in active_signals.values())))
 
     def encode(self, data=None, fill_value=None):
         # type: (typing.Optional[typing.Mapping[str, typing.Any]], typing.Optional[bool]) -> bytes
@@ -758,20 +729,26 @@ class Frame(object):
         if self._has_multiplex_structure():
             index = self._multiplex_index()
             raw_values = {}
-            for signal in index["roots"]:
-                if signal.name not in data or data[signal.name] is None:
-                    raise MissingMuxSignal(
-                        "Missing value for multiplexer {} in frame {}".format(
-                            signal.name, self.name))
-                raw_values[signal.name] = self._selector_raw_value(signal, data[signal.name])
-            active = self._active_multiplex_signals(index, raw_values, data)
+
+            def raw_value(signal):
+                key = id(signal)
+                if key not in raw_values:
+                    if signal.name not in data or data[signal.name] is None:
+                        raise MissingMuxSignal(
+                            "Missing value for multiplexer {} in frame {}".format(
+                                signal.name, self.name))
+                    raw_values[key] = self._selector_raw_value(
+                        signal, data[signal.name])
+                return raw_values[key]
+
+            active = self._resolve_active_multiplex_signals(index, raw_value)
             self._validate_active_multiplex_layout(active, index)
             active_data = {}
             for signal in self.signals:
                 if id(signal) not in active:
                     continue
                 if signal.is_multiplexer:
-                    active_data[signal.name] = raw_values[signal.name]
+                    active_data[signal.name] = raw_value(signal)
                 elif signal.name in data:
                     active_data[signal.name] = data[signal.name]
             data = active_data
@@ -950,37 +927,6 @@ class Frame(object):
 
             return return_dict
 
-    def _get_sub_multiplexer(self, parent_multiplexer_name, parent_multiplexer_value):
-        """
-        get any sub-multiplexer in frame used
-        for complex-multiplexed frame decoding
-
-        :param parent_multiplexer_name: string with name of parent multiplexer
-        :param parent_multiplexer_value: raw_value (int) of parent multiplexer
-        :return: muxer signal or None
-        """
-        for signal in self.signals:
-            if signal.is_multiplexer and signal.muxer_for_signal == parent_multiplexer_name and signal.multiplexer_value_in_range(parent_multiplexer_value):
-                return signal
-
-    def _filter_signals_for_multiplexer(self, multiplexer_name, multiplexer_value):
-        """
-        filter a list of signals with given multiplexer (name and value)
-        used for complex-multiplexed frame decoding
-
-
-        :param multiplexer_name: string with name of parent multiplexer
-        :param multiplexer_value: raw_value (int) of parent multiplexer
-        :return: filtered array of canmatrix.Signal
-        """
-        filtered_signals = []
-        for signal in self.signals:
-            if signal.multiplexer_value_in_range(multiplexer_value) and signal.muxer_for_signal == multiplexer_name and not signal.is_multiplexer:
-                filtered_signals.append(signal)
-            elif signal.name == multiplexer_name:
-                filtered_signals.append(signal)
-        return filtered_signals
-
     def decode(self, data):
         # type: (bytes) -> typing.Mapping[str, typing.Any]
         """Return OrderedDictionary with Signal Name: object decodedSignal (support for multiplexed frames)
@@ -994,11 +940,10 @@ class Frame(object):
 
         if not self.is_pdu_container and self._has_multiplex_structure():
             index = self._multiplex_index()
-            raw_values = {
-                signal.name: decoded[signal.name].raw_value
-                for signal in index["selectors"]
-            }
-            active = self._active_multiplex_signals(index, raw_values)
+            active = self._resolve_active_multiplex_signals(
+                index,
+                lambda signal: decoded[signal.name].raw_value,
+            )
             self._validate_active_multiplex_layout(active, index)
             return {
                 signal.name: decoded[signal.name]
@@ -1073,7 +1018,6 @@ class Frame(object):
             signal.mux_val = signal.multiplex
             if signal.multiplex is not None:
                 signal.muxer_for_signal = multiplexor.name
-                signal._multiplex_parent_implicit = True
 
     def __str__(self):  # type: () -> str
         """Represent the frame by its name only."""

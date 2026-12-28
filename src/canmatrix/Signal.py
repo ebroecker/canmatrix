@@ -226,9 +226,7 @@ class Signal(object):
     def get_multiplexer_conditions(self):
         """Return all parent conditions, including the legacy single-parent view."""
         if self.multiplexer_conditions:
-            self.multiplexer_conditions = _normalize_multiplexer_conditions(
-                self.multiplexer_conditions)
-            return self.multiplexer_conditions
+            return _normalize_multiplexer_conditions(self.multiplexer_conditions)
         if self.muxer_for_signal is not None:
             value_ranges = copy_ranges(self.mux_val_grp)
             if not value_ranges and self.mux_val is not None:
@@ -254,16 +252,20 @@ class Signal(object):
         else:
             self.muxer_for_signal = None
             self.mux_val_grp = []
+            self.mux_val = None
         return condition
 
     def multiplexer_value_in_range(self, mux_value, parent=None):
         conditions = self.get_multiplexer_conditions()
         if conditions:
-            return any(
-                condition.matches(mux_value)
-                for condition in conditions
-                if parent is None or condition.parent == parent
-            )
+            if parent is not None:
+                return any(
+                    condition.parent == parent and condition.matches(mux_value)
+                    for condition in conditions
+                )
+            if len(conditions) > 1:
+                raise ValueError("A parent is required for multi-parent multiplexer conditions")
+            return conditions[0].matches(mux_value)
         if len(self.mux_val_grp) > 0 and mux_value is not None:
             for mux_min, mux_max in self.mux_val_grp:
                 if mux_value >= mux_min and mux_value <= mux_max:
