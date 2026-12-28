@@ -22,6 +22,7 @@
 # this script exports scapy python files
 # https://scapy.readthedocs.io/en/latest/advanced_usage.html#automotive-usage
 
+import decimal
 import json
 import keyword
 import re
@@ -66,10 +67,18 @@ def get_fmt(signal):  # type: (canmatrix.Signal) -> str
         fmt += "B"
     return fmt
 
+def get_fractional_digits(signal):  # type: (canmatrix.Signal) -> int
+    """Return the number of decimal places that the physical values of the signal need."""
+    return max(0, *(-decimal.Decimal(str(number)).normalize().as_tuple().exponent
+                    for number in (signal.factor, signal.offset)))
+
+
 def signal_field_line(signal):
-    return   u'SignalField("{}", default=0, start={}, size={}, scaling={}, offset={}, unit={}, fmt="{}"),'.format(
+    digits = get_fractional_digits(signal)
+    return   u'SignalField("{}", default=0, start={}, size={}, scaling={}, offset={}, unit={}, fmt="{}"{}),'.format(
         _identifier(signal.name), int(signal.get_startbit(bit_numbering=1)), int(signal.size), signal.factor,
-        signal.offset, _string_literal(signal.unit), get_fmt(signal))
+        signal.offset, _string_literal(signal.unit), get_fmt(signal),
+        ", ndigits={}".format(digits) if digits > 3 else "")  # scapy rounds to 3 digits by default
 
 def dump(db, f, **options):  # type: (canmatrix.CanMatrix, typing.IO, **typing.Any) -> None
     scapy_decoder = textwrap.dedent("""    #!/usr/bin/env python
