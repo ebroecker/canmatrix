@@ -246,6 +246,20 @@ def test_define_defaults_round_trip():
     assert db2.frame_defines["GenMsgCycleTime"].definition == "INT 0 65535"
 
 
+def test_sym_to_dbf():
+    """The defines of a SYM file have types that dbf does not have."""
+    matrix = canmatrix.formats.loadp_flat("tests/files/sym/test.sym")
+    out = io.BytesIO()
+    canmatrix.formats.dump(matrix, out, "dbf")
+
+    imported = canmatrix.formats.loads_flat(out.getvalue(), "dbf")
+
+    assert imported.frame_defines["Sendable"].type == "STRING"
+    assert imported.signal_defines["LongName"].defaultValue == ""
+    assert len(imported.frames) == len(matrix.frames)
+    assert imported.frames[0].attributes["Sendable"] == matrix.frames[0].attributes["Sendable"]
+
+
 @pytest.mark.parametrize("line", [
     # BUSMASTER writes the default before the values
     '"GenMsgSendType",ENUM,"Cyclic","NoMsgSendType","not available","Cyclic"',
