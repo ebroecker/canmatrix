@@ -782,6 +782,22 @@ def _multiplex_pdu_dest(top_level, ar_version):
     return 'SIGNAL-I-PDU' if ar_version[0] == "3" else 'I-SIGNAL-I-PDU'
 
 
+def _frame_port_name(frame, direction):
+    # type: (Frame, str) -> str
+    """Get the name of a port, it must differ from the other direction and from the ports of the signals."""
+    return "FP_{}_{}".format(frame.name, direction)
+
+
+def _signal_port_name(signal_path, direction):
+    # type: (str, str) -> str
+    return "SP_{}_{}".format(signal_path.replace('/', '_'), direction)
+
+
+def _signal_triggering_name(signal_path):
+    # type: (str) -> str
+    return "ISIGNALTRIGG_{}".format(signal_path.replace('/', '_'))
+
+
 def _frame_pdu_triggering_targets(frame, plan, ar_version):
     if plan is None:
         return [(
@@ -875,10 +891,12 @@ def dump(dbs, f, **options):
             frame_port_refs = create_sub_element(can_frame_triggering, 'FRAME-PORT-REFS')
             for transmitter in frame.transmitters:
                 frame_port_ref = create_sub_element(frame_port_refs, 'FRAME-PORT-REF', dest='FRAME-PORT',
-                                                    text="/ECU/{0}/CN_{0}/{1}".format(transmitter, frame.name))
+                                                    text="/ECU/{0}/CN_{0}/{1}".format(
+                                                        transmitter, _frame_port_name(frame, "Tx")))
             for rec in frame.receivers:
                 frame_port_ref = create_sub_element(frame_port_refs, 'FRAME-PORT-REF', dest='FRAME-PORT',
-                                                    text="/ECU/{0}/CN_{0}/{1}".format(rec, frame.name))
+                                                    text="/ECU/{0}/CN_{0}/{1}".format(
+                                                        rec, _frame_port_name(frame, "Rx")))
             frame_ref = create_sub_element(can_frame_triggering, 'FRAME-REF')
             triggering_targets = _frame_pdu_triggering_targets(
                 frame, multiplex_plans.get(id(frame)), ar_version)
@@ -923,14 +941,15 @@ def dump(dbs, f, **options):
             for frame in db.frames:
                 for signal in frame.signals:
                     isignal_triggering = create_sub_element(isignal_triggerings, 'I-SIGNAL-TRIGGERING')
-                    create_sub_element(isignal_triggering, 'SHORT-NAME', signal_paths[id(signal)].replace('/', '_'))
+                    create_sub_element(isignal_triggering, 'SHORT-NAME', _signal_triggering_name(signal_paths[id(signal)]))
                     isignal_port_refs = create_sub_element(isignal_triggering, 'I-SIGNAL-PORT-REFS')
 
                     for receiver in signal.receivers:
                         isignal_port_ref = create_sub_element(
                             isignal_port_refs,
                             'I-SIGNAL-PORT-REF',
-                            '/ECU/{0}/CN_{0}/{1}'.format(receiver, signal_paths[id(signal)].replace('/', '_')), dest='SIGNAL-PORT')
+                            '/ECU/{0}/CN_{0}/{1}'.format(receiver, _signal_port_name(signal_paths[id(signal)], "Rx")),
+                            dest='SIGNAL-PORT')
 
                     isignal_ref = create_sub_element(
                         isignal_triggering, 'SIGNAL-REF', dest='I-SIGNAL', text="/ISignal/{}".format(signal_paths[id(signal)]))
@@ -940,13 +959,14 @@ def dump(dbs, f, **options):
 
                 for signal in frame.signals:
                     isignal_triggering = create_sub_element(isignal_triggerings, 'I-SIGNAL-TRIGGERING')
-                    create_sub_element(isignal_triggering, 'SHORT-NAME', signal_paths[id(signal)].replace('/', '_'))
+                    create_sub_element(isignal_triggering, 'SHORT-NAME', _signal_triggering_name(signal_paths[id(signal)]))
                     isignal_port_refs = create_sub_element(isignal_triggering, 'I-SIGNAL-PORT-REFS')
                     for receiver in signal.receivers:
                         isignal_port_ref = create_sub_element(
                             isignal_port_refs,
                             'I-SIGNAL-PORT-REF',
-                            '/ECU/{0}/CN_{0}/{1}'.format(receiver, signal_paths[id(signal)].replace('/', '_')), dest='I-SIGNAL-PORT')
+                            '/ECU/{0}/CN_{0}/{1}'.format(receiver, _signal_port_name(signal_paths[id(signal)], "Rx")),
+                            dest='I-SIGNAL-PORT')
 
                     isignal_ref = create_sub_element(isignal_triggering, 'I-SIGNAL-REF', dest='I-SIGNAL',
                                                      text="/ISignal/{0}".format(signal_paths[id(signal)]))
@@ -1330,7 +1350,7 @@ def dump(dbs, f, **options):
 
                 if ecu.name in frame.transmitters:
                     frame_port = create_sub_element(ecu_comm_port_instances, 'FRAME-PORT')
-                    create_sub_element(frame_port, 'SHORT-NAME', frame.name)
+                    create_sub_element(frame_port, 'SHORT-NAME', _frame_port_name(frame, "Tx"))
                     create_sub_element(frame_port, 'COMMUNICATION-DIRECTION', 'OUT')
                     send_temp = 1
                     if ecu.name + "_Tx" not in tx_ipdu_groups:
@@ -1344,11 +1364,11 @@ def dump(dbs, f, **options):
                         else:
                             signal_port = create_sub_element(ecu_comm_port_instances, 'I-SIGNAL-PORT')
 
-                        create_sub_element(signal_port, 'SHORT-NAME', signal_paths[id(signal)].replace('/', '_'))
+                        create_sub_element(signal_port, 'SHORT-NAME', _signal_port_name(signal_paths[id(signal)], "Tx"))
                         create_sub_element(signal_port, 'COMMUNICATION-DIRECTION', 'OUT')
                 if ecu.name in frame.receivers:
                     frame_port = create_sub_element(ecu_comm_port_instances, 'FRAME-PORT')
-                    create_sub_element(frame_port, 'SHORT-NAME', frame.name)
+                    create_sub_element(frame_port, 'SHORT-NAME', _frame_port_name(frame, "Rx"))
                     create_sub_element(frame_port, 'COMMUNICATION-DIRECTION', 'IN')
                     rec_temp = 1
                     if ecu.name + "_Rx" not in rx_ipdu_groups:
@@ -1363,7 +1383,7 @@ def dump(dbs, f, **options):
                             else:
                                 signal_port = create_sub_element(ecu_comm_port_instances, 'I-SIGNAL-PORT')
 
-                            create_sub_element(signal_port, 'SHORT-NAME', signal_paths[id(signal)].replace('/', '_'))
+                            create_sub_element(signal_port, 'SHORT-NAME', _signal_port_name(signal_paths[id(signal)], "Rx"))
                             create_sub_element(signal_port, 'COMMUNICATION-DIRECTION', 'IN')
 
             if rec_temp is not None:
