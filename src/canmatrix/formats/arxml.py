@@ -677,6 +677,23 @@ def _create_pdu_shell(elements, name, length, ar_version, multiplexed=False):
     return pdu
 
 
+def _create_cyclic_timing(pdu, cycle_time, ar_version):
+    # type: (_Element, int, str) -> None
+    """Add the cycle time in ms to a PDU. AUTOSAR orders it after the length and before the signals."""
+    if ar_version[0] == "3":
+        parent = create_sub_element(pdu, 'I-PDU-TIMING-SPECIFICATION')
+        period_tag = 'REPEATING-TIME'
+    else:
+        parent = pdu
+        for tag in ('I-PDU-TIMING-SPECIFICATIONS', 'I-PDU-TIMING', 'TRANSMISSION-MODE-DECLARATION',
+                    'TRANSMISSION-MODE-TRUE-TIMING'):
+            parent = create_sub_element(parent, tag)
+        period_tag = 'TIME-PERIOD'
+    cyclic_timing = create_sub_element(parent, 'CYCLIC-TIMING')
+    period = create_sub_element(cyclic_timing, period_tag)
+    create_sub_element(period, 'VALUE', str(cycle_time / 1000))
+
+
 def _create_signal_to_pdu_mapping(parent, signal, signal_paths, ar_version, start_offset=0):
     signal_to_pdu_mapping = create_sub_element(parent, 'I-SIGNAL-TO-I-PDU-MAPPING')
     create_sub_element(signal_to_pdu_mapping, 'SHORT-NAME', signal.name)
@@ -1038,7 +1055,9 @@ def dump(dbs, f, **options):
                 create_sub_element(signal_ipdu, 'SHORT-NAME', "PDU_{}".format(frame.name))
                 create_sub_element(signal_ipdu, 'LENGTH', str(frame.size))
 
-            # I-PDU-TIMING-SPECIFICATION
+            if frame.effective_cycle_time:
+                _create_cyclic_timing(signal_ipdu, frame.effective_cycle_time, ar_version)
+
             if ar_version[0] == "3":
                 signal_to_pdu_mappings = create_sub_element(signal_ipdu, 'SIGNAL-TO-PDU-MAPPINGS')
             else:

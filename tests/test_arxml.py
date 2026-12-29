@@ -4,6 +4,7 @@ import pytest
 import canmatrix.formats
 import canmatrix.formats.arxml
 import decimal
+import lxml.etree
 
 import pytest
 
@@ -494,3 +495,28 @@ def test_arxml_export_signals_with_same_name(ar_version):
                 assert (attribute, getattr(imported_signal, attribute)) == (attribute, getattr(signal, attribute))
         assert [sorted(s.name for s in g.signals) for g in imported_frame.signalGroups] == [
             sorted(s.name for s in g.signals) for g in frame.signalGroups]
+
+
+@pytest.mark.parametrize("ar_version", ["3.2.3", "4.1.0"])
+def test_arxml_export_cycle_time(ar_version):
+    import io
+
+    cycle_times = {"Fast": 1, "Normal": 20, "Odd": 1001, "Slow": 10000, "Event": 0}
+    db = canmatrix.CanMatrix()
+    for number, (name, cycle_time) in enumerate(cycle_times.items(), 1):
+        frame = canmatrix.Frame(name, arbitration_id=number, size=8, cycle_time=cycle_time)
+        frame.add_signal(canmatrix.Signal("Signal%d" % number, size=8))
+        db.add_frame(frame)
+
+    out = io.BytesIO()
+    canmatrix.formats.dump({"": db}, out, "arxml", arVersion=ar_version)
+    imported = canmatrix.formats.loads_flat(out.getvalue(), "arxml")
+
+    assert {frame.name: frame.cycle_time for frame in imported.frames} == {
+        "FRAME_" + name: cycle_time for name, cycle_time in cycle_times.items()}
+    # the order of the elements is a part of the schema
+    timing = "I-PDU-TIMING-SPECIFICATION" if ar_version[0] == "3" else "I-PDU-TIMING-SPECIFICATIONS"
+    pdus = [pdu for pdu in lxml.etree.fromstring(out.getvalue()).iter("{*}SIGNAL-I-PDU", "{*}I-SIGNAL-I-PDU")]
+    children = {pdu[0].text: [lxml.etree.QName(child).localname for child in pdu] for pdu in pdus}
+    assert children["PDU_Normal"][:3] == ["SHORT-NAME", "LENGTH", timing]
+    assert timing not in children["PDU_Event"]
