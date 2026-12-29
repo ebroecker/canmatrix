@@ -1037,3 +1037,23 @@ def test_long_ecu_names_with_same_start_are_exported_with_unique_short_names():
     assert [ecu.name for ecu in loaded.ecus] == [sender, receiver]
     assert loaded.frames[0].transmitters == [sender]
     assert loaded.frames[0].signals[0].receivers == [receiver]
+
+
+def test_free_signals_frame_keeps_its_id():
+    dbc = io.BytesIO(textwrap.dedent(u'''\
+    BO_ 3221225472 VECTOR__INDEPENDENT_SIG_MSG: 0 Vector__XXX
+     SG_ loaded : 0|8@1+ (1,0) [0|255] "" Vector__XXX
+
+    CM_ SG_ 3221225472 loaded "a comment";
+    ''').encode('utf-8'))
+    matrix = canmatrix.formats.dbc.load(dbc)
+    matrix.add_signal(Signal("added", size=8))
+
+    outdbc = io.BytesIO()
+    canmatrix.formats.dump(matrix, outdbc, "dbc")
+
+    lines = outdbc.getvalue().decode("iso-8859-1").splitlines()
+    assert [line for line in lines if line.startswith("BO_ ")] == [
+        "BO_ 3221225472 VECTOR__INDEPENDENT_SIG_MSG: 0 Vector__XXX"]
+    assert [line.split()[1] for line in lines if line.startswith(" SG_ ")] == ["loaded", "added"]
+    assert 'CM_ SG_ 3221225472 loaded "a comment";' in lines

@@ -203,13 +203,15 @@ def dump(in_db, f, **options):
     db.enum_attribs_to_keys()
 
     # free signals are in special frame in dbc...
-    if len(db.signals) > 0:
+    free_signals_dummy_frame = db.frame_by_name("VECTOR__INDEPENDENT_SIG_MSG")
+    if free_signals_dummy_frame is None and len(db.signals) > 0:
         free_signals_dummy_frame = Frame("VECTOR__INDEPENDENT_SIG_MSG")
+        db.add_frame(free_signals_dummy_frame)
+    if free_signals_dummy_frame is not None:
         # set arbitration id manualy, constructor would not allow this special id
         free_signals_dummy_frame.arbitration_id.extended = True
         free_signals_dummy_frame.arbitration_id.id = 0x40000000
-        free_signals_dummy_frame.signals = db.signals
-        db.add_frame(free_signals_dummy_frame)
+        free_signals_dummy_frame.signals = free_signals_dummy_frame.signals + db.signals
 
     # shorten long environment variable names
     for env_var_name in copy.deepcopy(db.env_vars):
