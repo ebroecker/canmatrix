@@ -361,6 +361,34 @@ def test_signal_scale_ranges_from_arxml():
     assert all(s.scale_ranges == [] for s in others)
 
 
+@pytest.mark.parametrize("ar_version", ["3.2.3", "4.1.0"])
+def test_arxml_export_unique_names(ar_version):
+    import io
+
+    # an ECU receives its own frame, and a signal has the name of the frame
+    db = canmatrix.CanMatrix()
+    for ecu in ("Gateway", "Dash"):
+        db.add_ecu(canmatrix.Ecu(ecu))
+    frame = canmatrix.Frame("Status", arbitration_id=1, size=8, transmitters=["Gateway"])
+    frame.add_signal(canmatrix.Signal("Status", size=8, receivers=["Gateway", "Dash"]))
+    frame.add_signal(canmatrix.Signal("Counter", start_bit=8, size=8, receivers=["Gateway"]))
+    db.add_frame(frame)
+
+    out = io.BytesIO()
+    canmatrix.formats.dump({"": db}, out, "arxml", arVersion=ar_version)
+
+    imported = canmatrix.formats.loads_flat(out.getvalue(), "arxml").frames[0]
+    assert imported.transmitters == ["Gateway"]
+    assert {s.name: sorted(s.receivers) for s in imported.signals} == {
+        "Status": ["Dash", "Gateway"], "Counter": ["Gateway"]}
+
+    paths = []
+    for short_name in lxml.etree.fromstring(out.getvalue()).iter("{*}SHORT-NAME"):
+        parents = reversed(list(short_name.iterancestors()))
+        paths.append("/".join(filter(None, (parent.findtext("{*}SHORT-NAME") for parent in parents))))
+    assert len(paths) == len(set(paths))
+
+
 def test_arxml_3_roundtrip():
     """dbc -> arxml 3.2.3 -> dbc must keep all frames (#813).
 
