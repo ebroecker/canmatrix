@@ -77,13 +77,14 @@ class CsvRow:
 
 
 def write_ecu_matrix(ecu_name_list, sig, frame, row, col):
-    # type: (typing.Sequence[str], canmatrix.Signal, canmatrix.Frame, CsvRow, int) -> int
+    # type: (typing.Sequence[str], typing.Optional[canmatrix.Signal], canmatrix.Frame, CsvRow, int) -> int
     # iterate over ecus:
+    receivers = sig.receivers if sig is not None else []
     for ecu_name in ecu_name_list:
         # write "s" "r" "r/s" if signal is sent, received or send and received by ECU
-        if ecu_name in sig.receivers and ecu_name in frame.transmitters:
+        if ecu_name in receivers and ecu_name in frame.transmitters:
             row[col] = "r/s"
-        elif ecu_name in sig.receivers:
+        elif ecu_name in receivers:
             row[col] = "r"
         elif ecu_name in frame.transmitters:
             row[col] = "s"
@@ -177,6 +178,15 @@ def dump(db, file_object, delimiter=',', **options):
             frame.attribute(frameInfo, default="")
             for frameInfo in additional_frame_columns
         ]
+
+        if not signal_hash:
+            frame_row = CsvRow()
+            frame_row += canmatrix.formats.xls_common.get_frame_info(db, frame)
+            col = write_ecu_matrix(ecu_name_list, None, frame, frame_row, len(head_top))
+            empty_columns = [""] * len(head_tail) + additional_frame_info + [""] * len(additional_signal_columns)
+            for offset, value in enumerate(empty_columns):
+                frame_row.write(col + offset, value)
+            csv_table.append(frame_row)
 
         # iterate over signals
         for sig_idx in sorted(signal_hash.keys()):

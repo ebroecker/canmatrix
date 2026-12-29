@@ -28,3 +28,16 @@ def test_csv_keeps_all_digits():
     text = out.getvalue().decode("utf-8")
     assert "0..4294967295" in text
     assert "0.0054931640625  deg" in text
+
+
+def test_csv_keeps_frame_without_signals():
+    db = canmatrix.CanMatrix()
+    db.add_ecu(canmatrix.Ecu("A"))
+    db.add_frame(canmatrix.Frame("Empty", arbitration_id=0x100, size=8, transmitters=["A"]))
+    out = io.BytesIO()
+    canmatrix.formats.dump(db, out, "csv")
+    header, row = [line.split(",") for line in out.getvalue().decode("utf-8").splitlines()]
+    assert row[header.index("ID")] == "100h"
+    assert row[header.index("Frame Name")] == "Empty"
+    assert row[header.index("A")] == "s"
+    assert len(row) == len(header)
