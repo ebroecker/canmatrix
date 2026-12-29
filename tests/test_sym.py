@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 import decimal
 import io
+import os
 import struct
 import sys
 import textwrap
@@ -824,3 +825,57 @@ def test_comments_in_enum():
     signal = matrix.frame_by_name("Frame1").signal_by_name("Signal1")
     assert signal.values == {0: "off", 1: "see http://example.com", 2: "on"}
     assert signal.comment == 'it\'s a "signal"'
+
+
+@pytest.mark.parametrize(
+    'definition,data,exported',
+    (
+        ('string 0,64 -m /d:"ICUx-03i"', b"ICUx-03i", '/d:"ICUx-03i"'),
+        ('string 0,64 /d:"ICUx-03i"', b"ICUx-03i", '/d:"ICUx-03i"'),
+        ('string 0,64 -m /d:AB', b"AB\0\0\0\0\0\0", '/d:"AB"'),
+        ('string 0,16 /d:rAB', b"rA\0\0\0\0\0\0", '/d:"rA"'),
+        ('string 0,32 /d:1.20', b"1.20\0\0\0\0", '/d:"1.20"'),
+        ('string 0,64 /d:"5\\" 6"', b'5" 6\0\0\0\0', '/d:"5\\" 6"'),
+        # the start value of a char is a number
+        ('char 0,8 /d:65', b"A\0\0\0\0\0\0\0", '/d:65'),
+        # canmatrix used to write this for signals without a start value
+        ('string 0,64 /d:0.0', b"\0\0\0\0\0\0\0\0", None),
+        ('string 0,64', b"\0\0\0\0\0\0\0\0", None),
+    )
+)
+def test_start_value_of_text_signals(definition, data, exported):
+    sym = io.BytesIO(textwrap.dedent(u"""\
+        FormatVersion=5.0 // Do not edit this line!
+        Title="a file"
+
+        {{SENDRECEIVE}}
+
+        [Frame1]
+        ID=010h
+        DLC=8
+        Var=Signal1 {}
+        """).format(definition).encode('utf-8'))
+    matrix = canmatrix.formats.sym.load(sym)
+
+    for _ in range(2):
+        assert matrix.load_errors == []
+        frame = matrix.frame_by_name("Frame1")
+        signal = frame.signal_by_name("Signal1")
+        assert signal.is_ascii
+        assert frame.encode({"Signal1": signal.initial_value}) == data
+
+        f = io.BytesIO()
+        canmatrix.formats.sym.dump(matrix, f)
+        line = [line for line in f.getvalue().decode('utf-8').splitlines() if line.startswith("Var=Signal1")][0]
+        assert line.partition("/d:")[2] == (exported or '/d:').partition("/d:")[2]
+        f.seek(0)
+        matrix = canmatrix.formats.sym.load(f)
+
+
+def test_load_sample_file_without_errors():
+    path = os.path.join(os.path.dirname(__file__), "files", "sym", "test.sym")
+    with open(path, "rb") as f:
+        matrix = canmatrix.formats.sym.load(f)
+    assert matrix.load_errors == []
+    assert matrix.frame_by_name("justString").decode(b"ICUx-03i")["rev"].raw_value \
+        == matrix.frame_by_name("justString").signal_by_name("rev").initial_value

@@ -128,6 +128,23 @@ def split_fields(line):
 BASE_TYPES = ('unsigned', 'bit', 'raw', 'signed', 'float', 'double', 'char', 'string')
 
 
+def text_to_raw(text, signal):
+    # type: (str, canmatrix.Signal) -> int
+    """Get the raw value of a signal that contains the text."""
+    size = signal.size // 8
+    data = text.encode('iso-8859-1', 'replace')[:size].ljust(size, b'\0')
+    return int.from_bytes(data, 'little' if signal.is_little_endian else 'big')
+
+
+def raw_to_text(value, signal):
+    # type: (int, canmatrix.Signal) -> str
+    """Get the text that a signal contains, empty if there are unprintable characters."""
+    size = signal.size // 8
+    data = (value % 256 ** size).to_bytes(size, 'little' if signal.is_little_endian else 'big')
+    text = data.rstrip(b'\0').decode('iso-8859-1')
+    return text if text.isprintable() else ""
+
+
 def create_signal(db, signal, enum_name=None, type_name=None):
     # type: (canmatrix.CanMatrix, canmatrix.Signal, typing.Optional[str], typing.Optional[str]) -> str
     output = ""
@@ -180,7 +197,11 @@ def create_signal(db, signal, enum_name=None, type_name=None):
     default = signal.initial_value  # type: ignore
     min_ok = signal.min is None or default >= signal.min
     max_ok = signal.max is None or default <= signal.max
-    if min_ok and max_ok:
+    if signal.type_label == 'string':
+        text = raw_to_text(int(default), signal)
+        if text:
+            output += '/d:"{}" '.format(text.replace('"', '\\"'))
+    elif min_ok and max_ok:
         output += "/d:{} ".format(default)
 
     long_name = signal.attributes.get('LongName')
@@ -669,6 +690,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                             is_little_endian=intel,
                             is_signed=is_signed,
                             is_float=is_float,
+                            is_ascii=is_ascii,
                             factor=factor,
                             offset=offset,
                             unit=unit,
@@ -693,6 +715,9 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                         # signal.add_comment(comment)
                         # ... (1 / ...) because this somehow made 59.8/0.1 be 598.0 rather than 597.9999999999999
                         if start_value is not None:
+                            # older exports have /d:0.0 if there is no text
+                            if type_label == 'string' and start_value != "0.0":
+                                start_value = text_to_raw(start_value, signal)
                             signal.initial_value = float_factory(start_value)
                         frame.add_signal(signal)
                     if long_name is not None:
