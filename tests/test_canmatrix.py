@@ -119,6 +119,17 @@ def test_canmatrix_decode_j1939_with_standard_frame(empty_matrix):
     assert decoded["sig"].raw_value == 5
 
 
+def test_canmatrix_decode_standard_frame_with_j1939(empty_matrix):
+    frame = Frame("standard", arbitration_id=ArbitrationId(0x123, extended=False), size=1)
+    frame.add_signal(Signal("sig", size=8))
+    empty_matrix.add_frame(frame)
+    empty_matrix.add_frame(Frame("j1939", arbitration_id=ArbitrationId(0x0CF00400, extended=True), size=1, is_j1939=True))
+    decoded = empty_matrix.decode(ArbitrationId(0x123, extended=False), bytes([5]))
+    assert decoded["sig"].raw_value == 5
+    # a standard frame that is not in the matrix has no PGN to look for
+    assert empty_matrix.decode(ArbitrationId(0x124, extended=False), bytes([5])) == {}
+
+
 def test_canmatrix_iterate_over_frames(empty_matrix, empty_frame):
     empty_matrix.add_frame(empty_frame)
     assert [f for f in empty_matrix] == [empty_frame]

@@ -807,16 +807,14 @@ class CanMatrix(object):
         """
         if not self.contains_j1939:
             return self.frame_by_id(frame_id).decode(data)
-        elif frame_id.extended:
+        else:
             frame = self.frame_by_id(frame_id)
-            if frame is None:
+            if frame is None and frame_id.extended:
                 frame = self.frame_by_pgn(frame_id.pgn)
             if frame:
                 return frame.decode(data)
             else:
                 return {}
-        else:
-            return {}
 
     def enum_attribs_to_values(self):  # type: () -> None
         for define in self.ecu_defines:
