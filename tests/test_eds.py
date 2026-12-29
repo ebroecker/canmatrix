@@ -9,8 +9,11 @@ import canmatrix.formats
 pytest.importorskip("canopen")
 
 
-def load_objects(*objects):
-    """Load an EDS file with (index, name, data type) variables, which are all mapped to one transmit PDO."""
+def load_objects(*objects, **extra_keys):
+    """Load an EDS file with (index, name, data type, size) variables, which are all mapped to one transmit PDO.
+
+    :param extra_keys: more keys for each variable, like LowLimit
+    """
     pdo_objects = [0x1800, 0x1A00]
     lines = [
         "[DeviceInfo]",
@@ -64,6 +67,7 @@ def load_objects(*objects):
             DataType=0x{:04X}
             AccessType=ro
             PDOMapping=1""").format(i, i, index, size, index, name, data_type))
+        lines += ["{}={}".format(key, value) for key, value in extra_keys.items()]
     return canmatrix.formats.loads_flat("\n".join(lines).encode("ascii"), import_type="eds")
 
 
@@ -116,3 +120,26 @@ def test_decode_pdo():
     assert decoded["Temperature"].phys_value == -40
     assert decoded["Pressure"].phys_value == 1.5
     assert decoded["Running"].phys_value == 1
+
+
+def test_low_limit_is_not_an_offset():
+    matrix = load_objects((0x2000, "Speed", 0x03, 16), LowLimit=-3000, HighLimit=3000)
+    frame = matrix.frame_by_name("TPDO_1")
+    signal = frame.signal_by_name("Speed")
+    assert (signal.offset, signal.min, signal.max) == (0, -3000, 3000)
+    assert frame.decode(struct.pack("<h", 1500))["Speed"].phys_value == 1500
+    assert frame.encode({"Speed": -1500}) == struct.pack("<h", -1500)
+
+
+def test_limits_are_scaled_by_the_factor():
+    matrix = load_objects((0x2000, "Voltage", 0x06, 16), Factor=0.5, LowLimit=10, HighLimit=100)
+    frame = matrix.frame_by_name("TPDO_1")
+    signal = frame.signal_by_name("Voltage")
+    assert (signal.factor, signal.min, signal.max) == (0.5, 5, 50)
+    assert frame.decode(struct.pack("<H", 40))["Voltage"].phys_value == 20
+
+
+def test_missing_limits_follow_the_factor():
+    matrix = load_objects((0x2000, "Voltage", 0x06, 16), Factor=0.5)
+    signal = matrix.frame_by_name("TPDO_1").signal_by_name("Voltage")
+    assert (signal.min, signal.max) == (0, 32767.5)
