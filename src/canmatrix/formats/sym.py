@@ -113,12 +113,6 @@ def split_comment(line):
 BASE_TYPES = ('unsigned', 'bit', 'raw', 'signed', 'float', 'double', 'char', 'string')
 
 
-def format_name(name):
-    # type: (str) -> str
-    """Put a name in quotes if it contains spaces or special characters."""
-    return name if name.isidentifier() else '"{}"'.format(name)
-
-
 def create_signal(db, signal, enum_name=None, type_name=None):
     # type: (canmatrix.CanMatrix, canmatrix.Signal, typing.Optional[str], typing.Optional[str]) -> str
     output = "Var=%s " % format_name(signal.name)
@@ -180,6 +174,12 @@ def create_signal(db, signal, enum_name=None, type_name=None):
         output += "\t// " + signal.comment.replace('\n', ' ').replace('\r', ' ')
     output += "\n"
     return output
+
+def format_name(name):
+    # type: (str) -> str
+    """Put a name in quotes if it contains spaces or special characters."""
+    return name if name.isidentifier() else '"{}"'.format(name)
+
 
 def format_enum_values(values):  # type: (typing.Mapping[int, str]) -> str
     return ', '.join('{}="{}"'.format(*item) for item in sorted(values.items()))

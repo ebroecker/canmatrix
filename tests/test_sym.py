@@ -482,6 +482,47 @@ def test_export_empty_enumeration_name():
 
 
 
+@pytest.mark.parametrize("name", ("Engine Speed", "Engine-Speed", "Speed.1", "1st"))
+def test_export_names_in_quotes(name):
+    sym = io.BytesIO(textwrap.dedent(u"""\
+        FormatVersion=5.0 // Do not edit this line!
+        Title="a file"
+
+        {{SENDRECEIVE}}
+
+        ["{0}"]
+        ID=010h
+        DLC=8
+        Mux="{0} A" 0,8 1
+        Var="{0} B" unsigned 8,8
+
+        ["{0}"]
+        DLC=8
+        Mux="{0} C" 0,8 2
+        Var="{0} D" unsigned 8,8
+        """).format(name).encode('utf-8'))
+    matrix = canmatrix.formats.sym.load(sym)
+    assert matrix.load_errors == []
+    matrix.frame_by_name(name).signal_by_name(name + " B").values = {0: "off", 1: "on"}
+
+    f = io.BytesIO()
+    canmatrix.formats.sym.dump(matrix, f)
+    lines = f.getvalue().decode('utf-8').splitlines()
+    assert lines.count('["{}"]'.format(name)) == 2
+    f.seek(0)
+    loaded = canmatrix.formats.sym.load(f)
+
+    assert loaded.load_errors == []
+    frame = loaded.frame_by_name(name)
+    assert frame.mux_names == {1: name + " A", 2: name + " C"}
+    assert {signal.name: signal.multiplex for signal in frame.signals} == {
+        name + "_MUX": "Multiplexor",
+        name + " B": 1,
+        name + " D": 2,
+    }
+    assert frame.signal_by_name(name + " B").values == {0: "off", 1: "on"}
+
+
 def test_types_read():
     f = io.BytesIO('''\
 FormatVersion=5.0 // Do not edit this line!
@@ -767,44 +808,3 @@ def test_comments_in_enum():
     signal = matrix.frame_by_name("Frame1").signal_by_name("Signal1")
     assert signal.values == {0: "off", 1: "see http://example.com", 2: "on"}
     assert signal.comment == 'it\'s a "signal"'
-
-
-@pytest.mark.parametrize("name", ("Engine Speed", "Engine-Speed", "Speed.1", "1st"))
-def test_export_names_in_quotes(name):
-    sym = io.BytesIO(textwrap.dedent(u"""\
-        FormatVersion=5.0 // Do not edit this line!
-        Title="a file"
-
-        {{SENDRECEIVE}}
-
-        ["{0}"]
-        ID=010h
-        DLC=8
-        Mux="{0} A" 0,8 1
-        Var="{0} B" unsigned 8,8
-
-        ["{0}"]
-        DLC=8
-        Mux="{0} C" 0,8 2
-        Var="{0} D" unsigned 8,8
-        """).format(name).encode('utf-8'))
-    matrix = canmatrix.formats.sym.load(sym)
-    assert matrix.load_errors == []
-    matrix.frame_by_name(name).signal_by_name(name + " B").values = {0: "off", 1: "on"}
-
-    f = io.BytesIO()
-    canmatrix.formats.sym.dump(matrix, f)
-    lines = f.getvalue().decode('utf-8').splitlines()
-    assert lines.count('["{}"]'.format(name)) == 2
-    f.seek(0)
-    loaded = canmatrix.formats.sym.load(f)
-
-    assert loaded.load_errors == []
-    frame = loaded.frame_by_name(name)
-    assert frame.mux_names == {1: name + " A", 2: name + " C"}
-    assert {signal.name: signal.multiplex for signal in frame.signals} == {
-        name + "_MUX": "Multiplexor",
-        name + " B": 1,
-        name + " D": 2,
-    }
-    assert frame.signal_by_name(name + " B").values == {0: "off", 1: "on"}
