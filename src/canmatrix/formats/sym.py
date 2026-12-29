@@ -113,14 +113,15 @@ def split_comment(line):
 BASE_TYPES = ('unsigned', 'bit', 'raw', 'signed', 'float', 'double', 'char', 'string')
 
 
+def format_name(name):
+    # type: (str) -> str
+    """Put a name in quotes if it contains spaces or special characters."""
+    return name if name.isidentifier() else '"{}"'.format(name)
+
+
 def create_signal(db, signal, enum_name=None, type_name=None):
     # type: (canmatrix.CanMatrix, canmatrix.Signal, typing.Optional[str], typing.Optional[str]) -> str
-    output = ""
-    quote_name = not signal.name.isidentifier()
-    if quote_name:
-        output += 'Var="%s" ' % signal.name
-    else:
-        output += "Var=%s " % signal.name
+    output = "Var=%s " % format_name(signal.name)
     if type_name or signal.type_label:
         output += (type_name or signal.type_label) + " "
     elif signal.is_float:
@@ -185,7 +186,10 @@ def format_enum_values(values):  # type: (typing.Mapping[int, str]) -> str
 
 
 def get_enum_name(signal):  # type: (canmatrix.Signal) -> str
-    return signal.name if signal.enumeration is None else signal.enumeration
+    if signal.enumeration is not None:
+        return signal.enumeration
+    # unlike other names, the name of an enum is not read with quotes
+    return re.sub(r'\W', '_', signal.name)
 
 
 def add_signal_enums(enum_dict, signal):
@@ -263,7 +267,7 @@ Title=\"{}\"
 
         # trigger all frames
         for frame in frames:
-            name = "[" + frame.name + "]\n"
+            name = "[" + format_name(frame.name) + "]\n"
 
             if frame.arbitration_id.extended == 1:
                 id_type = "ID=%08Xh" % frame.arbitration_id.id
@@ -313,7 +317,7 @@ Title=\"{}\"
 
                             mux_name = frame.mux_names.get(i, mux_signal.name + "%d" % i)
 
-                            mux_out += "Mux=" + mux_name
+                            mux_out += "Mux=" + format_name(mux_name)
                             start_bit = mux_signal.get_startbit()
                             s = str(i)
                             if len(s) > 1:
