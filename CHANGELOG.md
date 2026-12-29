@@ -18,6 +18,10 @@
 - Formats that cannot preserve advanced multiplexing raise `UnsupportedMultiplexError` instead of silently dropping frames or relationships.
 - Signal renaming updates every multiplexer parent reference.
 
+### Fixed
+
+- ARXML export writes a `DATA-CONSTR` for a signal whose limits narrow its raw range, so a round trip no longer widens that range back to the full bit range.
+
 ### Compatibility notes
 
 - Existing simple-multiplex encode/decode behavior and named selector values remain supported.

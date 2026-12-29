@@ -146,6 +146,49 @@ def test_min_max_from_data_constr():
     assert signal.max == 250
 
 
+def test_arxml_export_keeps_data_constr():
+    """The export must write the limits the loader reads back, so that a signal
+    which narrows its raw range keeps that range across an ARXML round trip."""
+    import io
+
+    db = canmatrix.CanMatrix()
+    frame = canmatrix.Frame("EngineData", arbitration_id=canmatrix.ArbitrationId(0x100), size=8)
+    frame.add_signal(canmatrix.Signal("Narrowed", start_bit=0, size=8, is_signed=False,
+                                      factor=0.5, offset=-40, min=-20, max=60))
+    frame.add_signal(canmatrix.Signal("FullRange", start_bit=8, size=8, is_signed=False,
+                                      factor=1, offset=0))
+    db.add_frame(frame)
+
+    out = io.BytesIO()
+    canmatrix.formats.dump({"": db}, out, "arxml", arVersion="4.1.0")
+    xml = out.getvalue()
+
+    # only the narrowed signal gets a constraint, and its limits are written as raw values
+    assert xml.count(b"<DATA-CONSTR>") == 1
+    assert b"<LOWER-LIMIT>40</LOWER-LIMIT>" in xml
+    assert b"<UPPER-LIMIT>200</UPPER-LIMIT>" in xml
+
+    back = canmatrix.formats.loads_flat(xml, "arxml")
+    signals = {signal.name: signal for signal in back.frames[0].signals}
+    assert signals["Narrowed"].min == -20
+    assert signals["Narrowed"].max == 60
+    assert signals["FullRange"].min == 0
+    assert signals["FullRange"].max == 255
+
+
+def test_arxml_roundtrip_keeps_data_constr():
+    import io
+
+    matrix = canmatrix.formats.arxml.load("tests/files/arxml/ARXMLDataConstrTest.arxml")
+    out = io.BytesIO()
+    canmatrix.formats.dump(matrix, out, "arxml", arVersion="4.1.0")
+
+    back = canmatrix.formats.loads_flat(out.getvalue(), "arxml")
+    signal = back.frames[0].signals[0]
+    assert signal.min == 0
+    assert signal.max == 250
+
+
 def test_arxml_export_keeps_signedness():
     import io
 

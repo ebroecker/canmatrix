@@ -370,6 +370,20 @@ def _format_scaling(number):
     return str(number)
 
 
+def _declared_limits(signal):
+    # type: (canmatrix.Signal) -> typing.Optional[typing.Tuple]
+    """Get the min and max of a signal that narrow its raw range, or None.
+
+    A signal whose limits cover the whole raw range needs no DATA-CONSTR: the limits in
+    its compu method already describe it, and the loader derives the same values.
+    """
+    if signal.min is None or signal.max is None or signal.is_float:
+        return None
+    if signal.min > signal.calc_min() or signal.max < signal.calc_max():
+        return signal.min, signal.max
+    return None
+
+
 def create_sub_element(parent, element_name, text=None, dest=None):
     # type: (_Element, str, typing.Optional[str], typing.Optional[str]) -> _Element
     sn = lxml.etree.SubElement(parent, element_name)
@@ -1129,6 +1143,9 @@ def dump(dbs, f, **options):
                     # init_value_ref = create_sub_element(signal_ele, 'INIT-VALUE-REF')
                     # init_value_ref.set('DEST', 'INTEGER-LITERAL')
                     # init_value_ref.text = "/CONSTANTS/{}".format(signal.name)
+                elif _declared_limits(signal) is not None:
+                    create_sub_element(signal_ele, 'DATA-CONSTR-REF', dest='DATA-CONSTR',
+                                       text="/DataType/DataConstr/{}".format(signal_paths[id(signal)]))
             for group in frame.signalGroups:
                 elements = get_elements_for_path(ar_package, signal_paths[id(group)])
                 group_ele = create_sub_element(elements, 'SYSTEM-SIGNAL-GROUP')
@@ -1240,6 +1257,38 @@ def dump(dbs, f, **options):
                 unit = create_sub_element(elements, 'UNIT')
                 create_sub_element(unit, 'SHORT-NAME', signal.name)
                 create_sub_element(unit, 'DISPLAY-NAME', signal.unit)
+
+    if ar_version[0] != "3":
+        #
+        # AR-PACKAGE DataConstr
+        #
+        # The loader reads min/max from INTERNAL-CONSTRS inside DATA-CONSTR-RULE (#797).
+        # Only signals that narrow their raw range get a constraint, and the package is
+        # only created when one does, so files without a constraint are written as before.
+        ar_package = None
+        elements = None
+        for name in dbs:
+            db = dbs[name]
+            for frame in db.frames:
+
+                for signal in frame.signals:
+                    limits = _declared_limits(signal)
+                    if limits is None:
+                        continue
+                    if ar_package is None:
+                        ar_package = create_sub_element(subpackages, 'AR-PACKAGE')
+                        create_sub_element(ar_package, 'SHORT-NAME', 'DataConstr')
+                        elements = create_sub_element(ar_package, 'ELEMENTS')
+                    elements = get_elements_for_path(ar_package, signal_paths[id(signal)])
+                    if element_exists(elements, 'DATA-CONSTR', signal.name):
+                        continue
+
+                    data_constr = create_sub_element(elements, 'DATA-CONSTR')
+                    create_sub_element(data_constr, 'SHORT-NAME', signal.name)
+                    rule = create_sub_element(data_constr, 'DATA-CONSTR-RULE')
+                    constrs = create_sub_element(rule, 'INTERNAL-CONSTRS')
+                    create_sub_element(constrs, 'LOWER-LIMIT', str(signal.phys2raw(limits[0])))
+                    create_sub_element(constrs, 'UPPER-LIMIT', str(signal.phys2raw(limits[1])))
 
     tx_ipdu_groups = {}  # type: typing.Dict[str, typing.List[Frame]]
     rx_ipdu_groups = {}  # type: typing.Dict[str, typing.List[Frame]]
