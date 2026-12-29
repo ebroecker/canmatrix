@@ -254,13 +254,13 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
                     current_bit_start += bit_length
                     continue
                 signal_name = name_cleanup(mapped_obj.name)
-                new_sig = create_signal(signal_name, mapped_obj.data_type, size=bit_length, start_bit=current_bit_start)
-                new_sig.factor = mapped_obj.factor
+                new_sig = create_signal(signal_name, mapped_obj.data_type, size=bit_length, start_bit=current_bit_start,
+                                        factor=mapped_obj.factor)
+                # LowLimit and HighLimit are raw values
                 if mapped_obj.min is not None:
-                    new_sig.min = mapped_obj.min
-                    new_sig.offset = mapped_obj.min
+                    new_sig.min = new_sig.raw2phys(mapped_obj.min)
                 if mapped_obj.max is not None:
-                    new_sig.max = mapped_obj.max
+                    new_sig.max = new_sig.raw2phys(mapped_obj.max)
                 new_sig.receivers = rx_tx_config["receiver"]
                 frame.add_signal(new_sig)
                 current_bit_start += bit_length
