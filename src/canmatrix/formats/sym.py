@@ -97,17 +97,32 @@ def format_float(f):  # type: (typing.Any) -> str
     return s.upper()
 
 
+def quote(text):
+    # type: (str) -> str
+    """Put a text in quotes. A quote in the text gets a backslash."""
+    return '"{}"'.format(str(text).replace('"', '\\"'))
+
+
 def split_comment(line):
     # type: (str) -> typing.Tuple[str, str]
     """Split a line from its comment. A // inside of quotes does not start a comment."""
-    match = re.match(r'((?:[^"/]|"[^"]*"|/(?!/))*)//(.*)', line)
-    if match:
-        return match.group(1).strip(), match.group(2).strip()
-    if line.count('"') % 2 == 1:
-        # a quote is not closed
-        line, _, comment = line.partition('//')
-        return line.strip(), comment.strip()
+    for match in re.finditer(r'"(?:\\"|[^"])*?"(?=[ \t,)/]|$)|//', line):
+        if match.group() == '//':
+            return line[:match.start()].strip(), line[match.end():].strip()
     return line.strip(), ""
+
+
+def split_fields(line):
+    # type: (str) -> typing.List[str]
+    """Split a line at spaces outside of quotes. The quotes around a text are removed."""
+    fields = []
+    # a quote without a second one, like in /u:in", belongs to the text
+    for field in re.findall(r'(?:[^ \t"]|"(?:\\"|[^"])*?"(?=[ \t]|$)|")+', line):
+        switch, _, text = field.partition('"')
+        if text.endswith('"'):
+            field = switch + text[:-1].replace('\\"', '"')
+        fields.append(field)
+    return fields
 
 
 BASE_TYPES = ('unsigned', 'bit', 'raw', 'signed', 'float', 'double', 'char', 'string')
@@ -140,11 +155,9 @@ def create_signal(db, signal, enum_name=None, type_name=None):
         output += "-h "
     if len(signal.unit) > 0:
         t = signal.unit[0:16]
-        if " " in t or "//" in t:
-            format_string = '/u:"%s" '
-        else:
-            format_string = '/u:%s '
-        output += format_string % t
+        if " " in t or '"' in t or "//" in t:
+            t = quote(t)
+        output += "/u:%s " % t
     if float(signal.factor) != 1:
         output += "/f:%s " % (format_float(signal.factor))
     if float(signal.offset) != 0:
@@ -172,7 +185,7 @@ def create_signal(db, signal, enum_name=None, type_name=None):
 
     long_name = signal.attributes.get('LongName')
     if long_name is not None:
-        output += '/ln:"{}" '.format(long_name)
+        output += '/ln:{} '.format(quote(long_name))
 
     output = output.rstrip()
     if signal.comment is not None and len(signal.comment) > 0:
@@ -181,7 +194,7 @@ def create_signal(db, signal, enum_name=None, type_name=None):
     return output
 
 def format_enum_values(values):  # type: (typing.Mapping[int, str]) -> str
-    return ', '.join('{}="{}"'.format(*item) for item in sorted(values.items()))
+    return ', '.join('{}={}'.format(value, quote(name)) for value, name in sorted(values.items()))
 
 
 def get_enum_name(signal):  # type: (canmatrix.Signal) -> str
@@ -376,7 +389,7 @@ def get_signal_definitions(text):
         elif in_signals and line.startswith('Sig='):
             line, comment = split_comment(line[4:])
             try:
-                fields = canmatrix.utils.quote_aware_space_split(line)
+                fields = split_fields(line)
                 if fields[1] in TYPE_LENGTHS:
                     fields.insert(2, TYPE_LENGTHS[fields[1]])
             except (IndexError, ValueError):
@@ -458,12 +471,15 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                         line += split_comment(next_line)[0]
                     temp_array = line[5:].strip().rstrip(')').split('(', 1)
                     val_table_name = temp_array[0]
-                    split = canmatrix.utils.quote_aware_comma_split(temp_array[1])
+                    # \" is a quote in a name, unless the next value or the end follows
+                    values = re.sub(r'\\"(?!\s*(?:,\s*[-.\w]+\s*=\s*"|,?\s*$))', '\0', temp_array[1])
+                    split = canmatrix.utils.quote_aware_comma_split(values)
                     temp_array = [s.rstrip(',') for s in split]
                     temp_val_table = {}
                     for entry in filter(None, temp_array):
                         value, _, value_name = entry.partition('=')
-                        temp_val_table[value.strip()] = value_name.replace('"', '').strip()
+                        value_name = value_name.replace('"', '').replace('\0', '"')
+                        temp_val_table[value.strip()] = value_name.strip()
                     db.add_value_table(val_table_name, temp_val_table)
 
             elif mode in {Mode.send, Mode.sendReceive, Mode.receive}:
@@ -499,9 +515,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                     if tmp_mux == "Mux":
                         index_offset = 0
                     line, comment = split_comment(line)
-                    line = line.replace('  ', ' "" ')
-
-                    temp_array = canmatrix.utils.quote_aware_space_split(line)
+                    temp_array = split_fields(line)
                     sig_name = temp_array[0]
                     if tmp_mux == "Sig":
                         # version 6: only the start bit is given here
