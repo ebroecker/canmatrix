@@ -744,6 +744,63 @@ def test_double_slash_in_quotes_is_no_comment(text):
     assert loaded_signal.comment == "the // comment"
 
 
+@pytest.mark.parametrize("text", ('"', '17" rim', 'say "hi"', '18", wide // new', "'C", "5'", "a\\b", "a\\"))
+def test_quotes_in_texts(text):
+    matrix = canmatrix.CanMatrix()
+    matrix.add_signal_defines("LongName", "STR")
+    frame = canmatrix.Frame("Frame1", arbitration_id=canmatrix.ArbitrationId(0x10), size=8)
+    signal = canmatrix.Signal("Signal1", size=8, unit=text, comment="the comment")
+    signal.add_values(0, text)
+    signal.add_values(1, "on")
+    signal.add_attribute("LongName", text)
+    frame.add_signal(signal)
+    matrix.add_frame(frame)
+
+    f = io.BytesIO()
+    canmatrix.formats.sym.dump(matrix, f)
+    f.seek(0)
+    loaded = canmatrix.formats.sym.load(f)
+
+    assert loaded.load_errors == []
+    loaded_signal = loaded.frame_by_name("Frame1").signal_by_name("Signal1")
+    assert loaded_signal.unit == text
+    assert loaded_signal.values == {0: text, 1: "on"}
+    assert loaded_signal.attributes["LongName"] == text
+    assert loaded_signal.comment == "the comment"
+
+
+def test_read_quotes_in_texts():
+    sym = io.BytesIO(textwrap.dedent(u"""\
+        FormatVersion=5.0 // Do not edit this line!
+        Title="a file"
+
+        {ENUMS}
+        enum Rim(0="17\\" rim", // a \\"small\\" one
+          1="18\\", // wide", 2="none")
+
+        {SENDRECEIVE}
+
+        [Frame1]
+        ID=010h
+        DLC=8
+        Var=Signal1 unsigned 0,8 /u:"\\"" /e:Rim /ln:"the \\"rim\\"" // in "inches"
+        Var=Signal2 unsigned 8,8 /u:" /ln:"Signal 2"
+        Var=Signal3 unsigned  16,8  -m /u:'C
+        """).encode('utf-8'))
+    matrix = canmatrix.formats.sym.load(sym)
+
+    assert matrix.load_errors == []
+    signal1, signal2, signal3 = matrix.frame_by_name("Frame1").signals
+    assert signal1.unit == '"'
+    assert signal1.values == {0: '17" rim', 1: '18", // wide', 2: "none"}
+    assert signal1.attributes["LongName"] == 'the "rim"'
+    assert signal1.comment == 'in "inches"'
+    assert signal2.unit == '"'
+    assert signal2.attributes["LongName"] == "Signal 2"
+    assert signal3.unit == "'C"
+    assert not signal3.is_little_endian
+
+
 def test_comments_in_enum():
     sym = io.BytesIO(textwrap.dedent(u'''\
         FormatVersion=5.0 // Do not edit this line!
