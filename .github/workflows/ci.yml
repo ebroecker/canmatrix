@@ -49,7 +49,7 @@ jobs:
         path-to-lcov: ./coverage.lcov
 
   ccl-generator:
-    name: CCL generator (C build + self tests)
+    name: C code generators (C build + self tests)
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
@@ -64,6 +64,9 @@ jobs:
     - name: Run CCL generator tests (includes gcc C build and runtime self tests)
       run: |
         pytest tests/test_ccl_generator.py -v -o addopts=""
+    - name: Run macro generator tests (includes gcc C build and runtime self tests)
+      run: |
+        pytest tests/test_cmacros_generator.py -v -o addopts=""
 
   coveralls:
     needs: test

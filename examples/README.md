@@ -1,8 +1,8 @@
 # Examples
 
 Collection of small scripts built on top of canmatrix. Most of them are
-standalone proof-of-concept scripts; the CCL generator below is maintained
-and covered by tests.
+standalone proof-of-concept scripts; the two C code generators below
+(CCL and macros) are maintained and covered by tests.
 
 ## CCL generator (`createccl.py`)
 
@@ -99,3 +99,83 @@ real gcc is available — strict compilation
 (encode/decode roundtrip against core, multiplexing, CAN FD, scheduler time
 warp, callbacks, integer mode). The CI job `ccl-generator` runs them on
 ubuntu-latest; the main test job runs the Python-side tests everywhere.
+
+## Macro generator (`createCMacros.py`)
+
+Generates a single C header of **stateless signal access macros** out of a
+CAN matrix — the compile-time building block for applications that want no
+global state, no structs and no scheduler (that is CCL territory):
+
+* `CM_GET_<Frame>_<Signal>(data)` — decode a physical value from a payload
+  buffer (`data` is a `uint8_t` array or pointer)
+* `CM_STORE_<Frame>_<Signal>(data, value)` — encode a physical value into a
+  payload buffer. STORE respects the surrounding bits (keep masks), so the
+  buffer does **not** need to be cleared first.
+
+Both generators share the bit-layout/scaling/validation helpers in
+`_codegen_common.py`; the macro header is rendered from
+`templates/cmacros/cmacros.h.j2`. The `CM_` prefix keeps the generated
+names clear of the CCL `CCL_` prefix, so both headers can be used together.
+
+### Usage
+
+```bash
+python3 examples/createCMacros.py <matrix-file> <out.h> [options]
+```
+
+| Option | Meaning |
+|---|---|
+| `-o FILE`, `--output FILE` | target header file (alternative to the positional argument) |
+| `--frame LIST` | comma-separated frame names (or CAN IDs) to generate macros for (default: all frames) |
+| `--ecu LIST` | comma-separated ECU names; frames the ECUs transmit or receive are selected |
+| `--no-floating-point` | integer scaling: macro values become `int64_t` holding `physical * CM_SCALE_<Frame>_<Signal>` |
+
+Exit codes: `0` success, `1` input/validation error (all problems are
+listed on stderr), `2` command line usage error.
+
+Example:
+
+```bash
+python3 examples/createCMacros.py tests/files/dbc/test.dbc macros.h
+python3 examples/createCMacros.py matrix.dbc macros.h --frame EngineData,Status --ecu Engine
+```
+
+### Generated macros
+
+```c
+uint8_t buf[8];
+double v = CM_GET_Status_IntelS16(buf);   /* decode (float mode) */
+CM_STORE_Status_IntelS16(buf, 25.5);      /* encode, keeps neighbor bits */
+```
+
+* Float mode (default): values are `double`, factor/offset applied in
+  `(double)` arithmetic; IEEE 754 float signals (32/64 bit) are supported.
+* Integer mode (`--no-floating-point`): values are `int64_t` holding
+  `physical * CM_SCALE_<Frame>_<Signal>`; encoding rounds half away from
+  zero via the generated `CM_DIV_ROUND` helper.
+* **Warning:** the macros evaluate their arguments multiple times (`data`
+  once per bit run, in STORE twice per run for read + write). Never pass
+  expressions with side effects (`buf[i++]`, `*p++`, `f()`).
+* Macros for IEEE 754 float signals use C99 compound literals and are not
+  compatible with C++ compilers.
+
+### Limits (when to use CCL instead)
+
+* **Multiplexed frames are rejected** — macros are stateless, mux
+  conditions cannot be checked. Use the CCL generator (`createccl.py`),
+  which dispatches on the multiplexer value.
+* Float signals in `--no-floating-point` mode, PDU containers and ASCII
+  signals are rejected (as in CCL).
+* No receive dispatch, no transmit scheduler, no change callbacks, no
+  per-ECU structs — use CCL for any of that.
+* Same signal/frame validation as CCL: 1..64 bit signals, classic CAN up
+  to 8 byte, CAN FD up to 64 byte.
+
+### Tests
+
+`tests/test_cmacros_generator.py` mirrors the CCL tests: bit-layout parity
+with canmatrix core over all test matrices, validation and CLI tests, and
+— with a real gcc — strict compilation plus runtime self tests (STORE byte
+parity against core in float and integer mode, GET/STORE roundtrips, keep
+masks with pre-filled buffers, float signals, a real DBC). Runs in the same
+CI job `ccl-generator` as the CCL tests.
