@@ -49,64 +49,29 @@ jinja2 (``pip install jinja2`` or ``pip install -e .[ccl]``).
 """
 
 import argparse
-import re
 import sys
 from dataclasses import dataclass, field
-from decimal import Decimal
 from pathlib import Path
 
 import canmatrix.formats
+
+# shared helpers (bit layout, sanitizing, scaling, validation) live next to
+# this script; add its directory so the import works both when run as a
+# script and when loaded as a module (e.g. by the tests)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _codegen_common as common
 
 TEMPLATE_DIR = Path(__file__).resolve().parent / "templates" / "ccl"
 
 #: can_id bit marking extended (29 bit) frames, SocketCAN CAN_EFF_FLAG convention
 EFF_FLAG = 0x80000000
 
-#: maximum number of decimal places of factor/offset supported in integer mode
-MAX_INT_DECIMALS = 9
+# backwards-compatible alias: the shared error type was CclError before the
+# helpers moved to _codegen_common
+CclError = common.CodegenError
 
-C_KEYWORDS = frozenset(
-    "auto break case char const continue default do double else enum extern "
-    "float for goto if inline int long register restrict return short signed "
-    "sizeof static struct switch typedef union unsigned void volatile while "
-    "bool true false "
-    "uint8_t uint16_t uint32_t uint64_t int8_t int16_t int32_t int64_t".split()
-)
-
-
-class CclError(Exception):
-    """Collection of validation/generation problems."""
-
-    def __init__(self, problems):
-        self.problems = list(problems)
-        super().__init__("\n".join(self.problems))
-
-
-@dataclass
-class BitRun:
-    """Continuous bits of one signal inside one frame byte.
-
-    Physical bits phys_lo .. phys_lo+width-1 of frame byte ``byte`` hold the
-    signal value bits value_lo .. value_lo+width-1 (same direction, verified
-    against canmatrix core packing).
-    """
-
-    byte: int
-    phys_lo: int
-    value_lo: int
-    width: int
-
-    @property
-    def mask(self):
-        return (1 << self.width) - 1
-
-    @property
-    def phys_mask(self):
-        return self.mask << self.phys_lo
-
-    @property
-    def keep_mask(self):
-        return (~self.phys_mask) & 0xFF
+# backwards-compatible aliases for helpers that moved to _codegen_common
+compute_runs = common.compute_runs
 
 
 @dataclass
@@ -184,120 +149,6 @@ class CclModel:
     needs_div_round: bool
     #: unique (frame_name, signal_name, scale) triples for integer mode
     scale_defines: list = field(default_factory=list)
-
-
-# ---------------------------------------------------------------------------
-# helpers
-# ---------------------------------------------------------------------------
-
-def _doxy_lines(text):
-    """Normalize a comment to doxygen-safe lines."""
-    if not text:
-        return []
-    lines = []
-    for line in str(text).splitlines():
-        line = line.replace("*/", "* /").rstrip()
-        lines.append(line)
-    return lines
-
-
-def _sanitize(name, used, problems, what):
-    """Turn an arbitrary matrix name into a unique C identifier."""
-    ident = re.sub(r"[^0-9A-Za-z_]", "_", name)
-    if not ident:
-        ident = "_"
-    if ident[0].isdigit():
-        ident = "_" + ident
-    if ident in C_KEYWORDS:
-        ident = "_" + ident
-    if ident in used:
-        problems.append(
-            "%s name %r collides with another name after C identifier "
-            "sanitization (%r)" % (what, name, ident))
-    used.add(ident)
-    return ident
-
-
-def _c_double(value):
-    """C double literal with round-trip precision."""
-    number = float(value)
-    if number != number or number in (float("inf"), float("-inf")):
-        raise ValueError("non-finite value %r" % (value,))
-    text = repr(number)
-    if "." not in text and "e" not in text and "E" not in text:
-        text += ".0"
-    return text
-
-
-def _to_decimal(value):
-    """Decimal representation with the intended decimal value.
-
-    canmatrix stores factors/offsets as Decimal; a Decimal constructed from
-    a binary float carries its full binary expansion (Decimal(0.1) is
-    0.1000000000000000055511151231257827...). Going through the shortest
-    float roundtrip recovers the intended decimal value (0.1). Ints stay
-    exact.
-    """
-    if isinstance(value, int):
-        return Decimal(value)
-    return Decimal(repr(float(value)))
-
-
-def _decimals(value):
-    """Number of decimal places of a factor/offset value (trailing zeros
-    removed, so 1.0 needs 0 and 0.50 needs 1)."""
-    dec = _to_decimal(value)
-    if not dec.is_finite():
-        raise ValueError("non-finite value %r" % (value,))
-    dec = dec.normalize()
-    exponent = dec.as_tuple().exponent
-    return max(0, -exponent) if isinstance(exponent, int) else 0
-
-
-def compute_runs(frame, signal):
-    """Map signal value bits to physical frame bits.
-
-    Replicates the bit layout of canmatrix core (Frame.signals_to_bytes /
-    Frame.bitstring_to_signal_list) exactly; verified against core encode and
-    decode for all signals of the test matrices. Returns a list of BitRun.
-    """
-    size_bytes = frame.size
-    entries = []  # (value_bit, byte, bit_in_byte)
-    if signal.is_little_endian:
-        least = size_bytes * 8 - signal.start_bit
-        most = least - signal.size
-        for j in range(signal.size):
-            index = most + j
-            chunk, bit_in_chunk = divmod(index, 8)
-            entries.append((signal.size - 1 - j,
-                            (size_bytes - 1) - chunk,
-                            7 - bit_in_chunk))
-    else:
-        for j in range(signal.size):
-            index = signal.start_bit + j
-            byte, bit_in_byte = divmod(index, 8)
-            entries.append((signal.size - 1 - j, byte, 7 - bit_in_byte))
-
-    runs = []
-    by_byte = {}
-    for value_bit, byte, bit in entries:
-        by_byte.setdefault(byte, []).append((bit, value_bit))
-    for byte, items in by_byte.items():
-        items.sort()
-        start = 0
-        for index in range(1, len(items) + 1):
-            if (index == len(items)
-                    or items[index][0] != items[index - 1][0] + 1
-                    or items[index][1] != items[index - 1][1] + 1):
-                chunk = items[start:index]
-                runs.append(BitRun(
-                    byte=byte,
-                    phys_lo=min(b for b, _ in chunk),
-                    value_lo=min(v for _, v in chunk),
-                    width=len(chunk)))
-                start = index
-    runs.sort(key=lambda run: (run.byte, run.phys_lo))
-    return runs, entries
 
 
 # ---------------------------------------------------------------------------
@@ -380,7 +231,7 @@ def _check_overlaps(frame, signals, conditions, warnings):
     """
     bit_sets = {}
     for sig in signals:
-        _, entries = compute_runs(frame, sig)
+        _, entries = common.compute_runs(frame, sig)
         bit_sets[sig] = {(byte, bit) for _, byte, bit in entries}
     for i, sig_a in enumerate(signals):
         for sig_b in signals[i + 1:]:
@@ -402,22 +253,9 @@ def _build_signal_view(frame, signal, c_name, model_use_float, problems):
     """Create the SignalView for one signal, validating size and scaling."""
     prefix = "frame %r signal %r" % (frame.name, signal.name)
 
-    if signal.is_ascii:
-        problems.append("%s: ASCII signals are not supported" % prefix)
-    if signal.is_float:
-        if signal.size not in (32, 64):
-            problems.append(
-                "%s: float (IEEE 754) signal with unsupported size %d "
-                "(allowed: 32/64 bit)" % (prefix, signal.size))
-        if not model_use_float:
-            problems.append(
-                "%s: float (IEEE 754) signals are not supported in "
-                "--no-floating-point mode" % prefix)
-    elif signal.size <= 0 or signal.size > 64:
-        problems.append("%s: unsupported signal size %d (allowed: 1..64 bit)"
-                        % (prefix, signal.size))
+    common.validate_signal(signal, model_use_float, problems, prefix)
 
-    runs, entries = compute_runs(frame, signal)
+    runs, entries = common.compute_runs(frame, signal)
     for _, byte, _ in entries:
         if byte < 0 or byte >= frame.size:
             problems.append(
@@ -438,36 +276,15 @@ def _build_signal_view(frame, signal, c_name, model_use_float, problems):
     )
 
     # scaling
-    try:
-        if model_use_float or signal.is_float:
-            view.factor_c = _c_double(signal.factor)
-            view.offset_c = _c_double(signal.offset)
-        if not model_use_float and not signal.is_float:
-            decimals = max(_decimals(signal.factor), _decimals(signal.offset))
-            if decimals > MAX_INT_DECIMALS:
-                problems.append(
-                    "%s: factor/offset need %d decimal places, integer mode "
-                    "supports at most %d (--no-floating-point)"
-                    % (prefix, decimals, MAX_INT_DECIMALS))
-            scale = 10 ** min(decimals, MAX_INT_DECIMALS)
-            view.scale = scale
-            view.factor_int = int(_to_decimal(signal.factor) * scale)
-            view.offset_int = int(_to_decimal(signal.offset) * scale)
-            if view.factor_int == 0:
-                problems.append("%s: factor rounds to 0 in integer mode" % prefix)
-            raw_min, raw_max = signal.calculate_raw_range()
-            ends = (int(raw_min) * view.factor_int + view.offset_int,
-                    int(raw_max) * view.factor_int + view.offset_int)
-            if min(ends) < -(2 ** 63) or max(ends) > 2 ** 63 - 1:
-                problems.append(
-                    "%s: integer mode scaling overflows int64 "
-                    "(raw range %s..%s, factor %d, offset %d)"
-                    % (prefix, raw_min, raw_max, view.factor_int, view.offset_int))
-    except ValueError as error:
-        problems.append("%s: %s" % (prefix, error))
+    scaling = common.compute_scaling(signal, model_use_float, problems, prefix)
+    view.factor_c = scaling.factor_c
+    view.offset_c = scaling.offset_c
+    view.factor_int = scaling.factor_int
+    view.offset_int = scaling.offset_int
+    view.scale = scaling.scale
 
     # documentation
-    view.doc_lines = _doxy_lines(signal.comment)
+    view.doc_lines = common.doxy_lines(signal.comment)
     if signal.unit:
         view.doc_lines.append("Unit: %s" % signal.unit)
     if not model_use_float:
@@ -479,21 +296,7 @@ def _build_signal_view(frame, signal, c_name, model_use_float, problems):
 def _build_frame_view(frame, direction, ecu, use_float, on_change,
                       c_name, sig_names, problems, warnings):
     """Create the FrameView for one frame in one direction ('rx' or 'tx')."""
-    if frame.is_pdu_container:
-        problems.append("frame %r: PDU containers are not supported" % frame.name)
-    if frame.size <= 0:
-        problems.append("frame %r: invalid frame size %d" % (frame.name, frame.size))
-    if not frame.is_fd and frame.size > 8:
-        problems.append(
-            "frame %r: classic CAN frame with size %d > 8 byte "
-            "(set is_fd for CAN FD)" % (frame.name, frame.size))
-    if frame.is_fd and frame.size > 64:
-        problems.append(
-            "frame %r: CAN FD frame with size %d > 64 byte" % (frame.name, frame.size))
-    if frame.is_fd and frame.size not in (list(range(0, 9)) + [12, 16, 20, 24, 32, 48, 64]):
-        warnings.append(
-            "frame %r: CAN FD size %d is not a valid DLC length "
-            "(use frame.fit_dlc())" % (frame.name, frame.size))
+    common.validate_frame(frame, problems, warnings)
     if not frame.signals:
         warnings.append("frame %r: frame has no signals (generated with a "
                         "dummy field)" % frame.name)
@@ -531,7 +334,7 @@ def _build_frame_view(frame, direction, ecu, use_float, on_change,
         views[sig] = view
 
     # documentation
-    doc_lines = _doxy_lines(frame.comment)
+    doc_lines = common.doxy_lines(frame.comment)
     id_text = "0x%X" % frame.arbitration_id.id
     info = "CAN ID %s%s, DLC %d%s" % (
         id_text, " (extended)" if frame.arbitration_id.extended else "",
@@ -617,12 +420,12 @@ def build_model(db, ecu, source, use_float=True, on_change=False):
     frame_names = {}
     sig_names = {}
     for frame in db.frames:
-        frame_names[id(frame)] = _sanitize(
+        frame_names[id(frame)] = common.sanitize_identifier(
             frame.name, used_frame_names, problems, "frame")
         used_signal_names = set()
         sig_names[id(frame)] = {}
         for sig in frame.signals:
-            sig_names[id(frame)][id(sig)] = _sanitize(
+            sig_names[id(frame)][id(sig)] = common.sanitize_identifier(
                 sig.name, used_signal_names, problems,
                 "signal in frame %r" % frame.name)
 
