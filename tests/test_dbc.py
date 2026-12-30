@@ -66,6 +66,42 @@ def test_extra_whitespace_frame_define_roundtrips():
     assert "VFrameFormat" in reloaded.frame_defines
 
 
+@pytest.mark.parametrize("definition, default, expected", [
+    ("INT 0 15", "0", {"Classic": "", "ClassicExtended": "", "Fd": "fd", "FdExtended": "fd", "J1939": "j1939",
+                       "Default": "", "DefaultExtended": ""}),
+    ("HEX 0 15", "15", {"Classic": "", "ClassicExtended": "", "Fd": "fd", "FdExtended": "fd", "J1939": "j1939",
+                        "Default": "fd", "DefaultExtended": "fd"}),
+    # the default cannot make a J1939 frame of a frame with a standard identifier
+    ("INT 0 15", "3", {"Classic": "", "ClassicExtended": "", "Fd": "fd", "FdExtended": "fd", "J1939": "j1939",
+                       "Default": "", "DefaultExtended": "j1939"}),
+    ('ENUM "StandardCAN","ExtendedCAN","reserved","J1939PG",' + '"reserved",' * 10 + '"StandardCAN_FD","ExtendedCAN_FD"',
+     '"J1939PG"', {"Classic": "", "ClassicExtended": "", "Fd": "fd", "FdExtended": "fd", "J1939": "j1939",
+                   "Default": "", "DefaultExtended": "j1939"}),
+])
+def test_frame_format_number_and_default(definition, default, expected):
+    frames = [("Classic", 1, 0), ("ClassicExtended", 0x80000001, 1), ("J1939", 0x98FEF100, 3), ("Fd", 2, 14),
+              ("FdExtended", 0x80000002, 15), ("Default", 3, None), ("DefaultExtended", 0x98FEF200, None)]
+    lines = ["BO_ {} {}: 8 Vector__XXX\n".format(arbitration_id, name) for name, arbitration_id, _ in frames]
+    lines.append('BA_DEF_ BO_ "VFrameFormat" {};'.format(definition))
+    lines.append('BA_DEF_DEF_ "VFrameFormat" {};'.format(default))
+    lines += ['BA_ "VFrameFormat" BO_ {} {};'.format(arbitration_id, frame_format)
+              for _, arbitration_id, frame_format in frames if frame_format is not None]
+
+    def frame_formats(matrix):
+        return {frame.name: "fd" * frame.is_fd + "j1939" * frame.is_j1939 for frame in matrix.frames}
+
+    matrix = canmatrix.formats.loads_flat("\n".join(lines), "dbc")
+    assert frame_formats(matrix) == expected
+
+    out = io.BytesIO()
+    canmatrix.formats.dump(matrix, out, "dbc")
+    assert frame_formats(canmatrix.formats.loads_flat(out.getvalue(), "dbc")) == expected
+    # the file has numbers for all types of the attribute
+    exported = [line.split()[-1] for line in out.getvalue().decode().splitlines() if line.startswith('BA_ "VFrameFormat"')]
+    assert len(exported) == len(frames)
+    assert all(value.rstrip(";").isdigit() for value in exported)
+
+
 def test_new_symbols_section_roundtrips():
     # The NS_ ("new symbols") section lists the DBC keywords a file uses. It was
     # never parsed, and dump() always wrote an empty NS_ :, so a dbc->dbc

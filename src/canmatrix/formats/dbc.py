@@ -65,6 +65,37 @@ def format_float(f):  # type: (typing.Any) -> str
     return s.upper()
 
 
+# values of VFrameFormat, if the attribute is a number and no enumeration
+FRAME_FORMATS = {
+    0: "StandardCAN",
+    1: "ExtendedCAN",
+    3: "J1939PG",
+    14: "StandardCAN_FD",
+    15: "ExtendedCAN_FD",
+}
+
+
+def _get_frame_format(frame, db):  # type: (Frame, CanMatrix) -> str
+    """Get the name of the frame format from the attribute or its default."""
+    frame_format = frame.attribute("VFrameFormat", db=db) or ""
+    try:
+        return FRAME_FORMATS.get(int(frame_format), "")
+    except ValueError:
+        return frame_format
+
+
+def _set_frame_format(frame, db):  # type: (Frame, CanMatrix) -> None
+    if frame.is_j1939 and not frame.is_fd:
+        frame_format = "J1939PG"
+    else:
+        frame_format = "ExtendedCAN" if frame.arbitration_id.extended else "StandardCAN"
+        if frame.is_fd:
+            frame_format += "_FD"
+    if db.frame_defines["VFrameFormat"].type in ("INT", "HEX"):
+        frame_format = next(str(number) for number, name in FRAME_FORMATS.items() if name == frame_format)
+    frame.add_attribute("VFrameFormat", frame_format)
+
+
 def _multiplexer_marker_value(signal):
     if signal.mux_val is not None:
         return int(signal.mux_val)
@@ -187,18 +218,7 @@ def dump(in_db, f, **options):
 
     if db.contains_fd or db.contains_j1939:
         for frame in db.frames:
-            if frame.is_fd:
-                if frame.arbitration_id.extended:
-                    frame.add_attribute("VFrameFormat", "ExtendedCAN_FD")
-                else:
-                    frame.add_attribute("VFrameFormat", "StandardCAN_FD")
-            elif frame.is_j1939:
-                frame.add_attribute("VFrameFormat", "J1939PG")
-            else:
-                if frame.arbitration_id.extended:
-                    frame.add_attribute("VFrameFormat", "ExtendedCAN")
-                else:
-                    frame.add_attribute("VFrameFormat", "StandardCAN")
+            _set_frame_format(frame, db)
 
     db.enum_attribs_to_keys()
 
@@ -1183,9 +1203,11 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 frame.validate_multiplexing()
             except MultiplexValidationError as exc:
                 raise ParseError("Invalid multiplexing in frame {}: {}".format(frame.name, exc))
-        if "_FD" in frame.attributes.get("VFrameFormat", ""):
+        frame_format = _get_frame_format(frame, db)
+        if "_FD" in frame_format:
             frame.is_fd = True
-        if "J1939PG" in frame.attributes.get("VFrameFormat", ""):
+        # the identifiers of J1939 are always extended
+        if "J1939PG" in frame_format and frame.arbitration_id.extended:
             frame.is_j1939 = True
     db.update_ecu_list()
     db.del_ecu("Vector__XXX")
