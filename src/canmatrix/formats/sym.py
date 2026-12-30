@@ -272,10 +272,15 @@ def dump(db, f, **options):  # type: (canmatrix.CanMatrix, typing.IO, **typing.A
     enum_dict = {name: format_enum_values(values) for name, values in db.value_tables.items()}
     enums = "{ENUMS}\n"
 
+    # CAN FD needs version 6, which also has other keywords for enums and the frame length
+    is_version_6 = db.contains_fd
+    enum_keyword = "Enum=" if is_version_6 else "enum "
+    length_keyword = "Len" if is_version_6 else "DLC"
+
     header = """\
-FormatVersion=5.0 // Do not edit this line!
+FormatVersion={} // Do not edit this line!
 Title=\"{}\"
-""".format(db.attribute("Title", "canmatrix-Export"))
+""".format("6.0" if is_version_6 else "5.0", db.attribute("Title", "canmatrix-Export"))
     f.write(header.encode(sym_encoding, ignore_encoding_errors))
 
     def send_receive(for_frame):
@@ -311,10 +316,9 @@ Title=\"{}\"
                 id_type += "\t// " + \
                     frame.comment.replace('\n', ' ').replace('\r', ' ')
             id_type += "\n"
-            if frame.arbitration_id.extended == 1:
-                id_type += "Type=Extended\n"
-            else:
-                id_type += "Type=Standard\n"
+            id_type += "Type={}{}\n".format(
+                "FD" if frame.is_fd else "",
+                "Extended" if frame.arbitration_id.extended == 1 else "Standard")
 
             # check if frame has multiplexed signals, a multiplexor alone is written as a normal signal
             multiplex = 0
@@ -345,7 +349,7 @@ Title=\"{}\"
                             if first == 0:
                                 mux_out += id_type
                                 first = 1
-                            mux_out += "DLC=%d\n" % frame.size
+                            mux_out += "%s=%d\n" % (length_keyword, frame.size)
                             if frame.cycle_time != 0:
                                 mux_out += "CycleTime=" + str(frame.effective_cycle_time) + "\n"
 
@@ -384,13 +388,13 @@ Title=\"{}\"
                 # no multiplex signals in frame, just 'normal' signals
                 output += name
                 output += id_type
-                output += "DLC=%d\n" % frame.size
+                output += "%s=%d\n" % (length_keyword, frame.size)
                 if frame.cycle_time != 0:
                     output += "CycleTime=" + str(frame.effective_cycle_time) + "\n"
                 for signal in frame.signals:
                     output += create_signal(db, signal, *add_signal_enums(enum_dict, signal))
                 output += "\n"
-    enums += '\n'.join(sorted("enum {}({})".format(*item) for item in enum_dict.items()))
+    enums += '\n'.join(sorted("{}{}({})".format(enum_keyword, *item) for item in enum_dict.items()))
     # write output file
     f.write((enums + '\n').encode(sym_encoding, ignore_encoding_errors))
     f.write(output.encode(sym_encoding, ignore_encoding_errors))
