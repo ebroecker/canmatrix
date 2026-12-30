@@ -88,6 +88,15 @@ def _normalize_multiplexer_conditions(conditions):
     return normalized
 
 
+def _get_float(value):
+    # type: (typing.Any) -> canmatrix.types.PhysicalValue
+    """Named wrapper around FloatFactory.get_float for use as attrs converter.
+
+    mypy does not accept classmethod references as attrs converters (#315).
+    """
+    return FloatFactory.get_float(value)
+
+
 @attr.s(eq=False)
 class Signal(object):
     """
@@ -114,7 +123,7 @@ class Signal(object):
     size = attr.ib(default=0)  # type: int
     is_little_endian = attr.ib(default=True)  # type: bool
     is_signed = attr.ib(default=True)  # type: bool
-    offset = attr.ib(converter=float_factory)  # type: canmatrix.types.PhysicalValue
+    offset = attr.ib(converter=_get_float)  # type: canmatrix.types.PhysicalValue
     factor = attr.ib(
         converter=lambda value, float_factory=float_factory: (
             float_factory(value)
