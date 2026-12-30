@@ -835,6 +835,55 @@ def test_start_value_with_raw_value_zero():
     assert canmatrix.formats.loads_flat(out.getvalue(), "dbc").frames[0].signals[0].initial_value == -40
 
 
+@pytest.mark.parametrize("default", [None, "", "5", "unknown"])
+@pytest.mark.parametrize("value", ["", "n/a", "0x10", "7"])
+def test_keep_start_value_attribute(default, value):
+    db = CanMatrix()
+    frame = Frame("Msg", arbitration_id=0x123, size=8)
+    signal = Signal("Sig", size=8, is_signed=False)
+    signal.add_attribute("GenSigStartValue", value)
+    frame.add_signal(signal)
+    db.add_frame(frame)
+    db.add_signal_defines("GenSigStartValue", "STRING")
+    if default is not None:
+        db.add_define_default("GenSigStartValue", default)
+
+    out = io.BytesIO()
+    canmatrix.formats.dump(db, out, "dbc")
+    assert 'BA_ "GenSigStartValue" SG_ 291 Sig "{}";'.format(value) in out.getvalue().decode("utf8")
+
+    signal.initial_value = 20
+    out = io.BytesIO()
+    canmatrix.formats.dump(db, out, "dbc")
+    assert 'BA_ "GenSigStartValue" SG_ 291 Sig "20";' in out.getvalue().decode("utf8")
+    assert canmatrix.formats.loads_flat(out.getvalue(), "dbc").frames[0].signals[0].initial_value == 20
+
+
+def test_start_value_that_is_no_number_from_dbf():
+    dbf = textwrap.dedent(u'''\
+        [START_MSG] Msg,291,8,1,1,S,testBU
+        [START_SIGNALS] Sig,8,1,0,U,255,0,1,0,1,,,
+        [END_MSG]
+        [START_PARAM]
+        [START_PARAM_SIG]
+        "GenSigStartValue",STRING,
+        [END_PARAM_SIG]
+        [END_PARAM]
+        [START_PARAM_VAL]
+        [START_PARAM_SIG_VAL]
+        291,S,Sig,"GenSigStartValue",n/a
+        [END_PARAM_SIG_VAL]
+        [END_PARAM_VAL]
+    ''')
+    matrix = canmatrix.formats.loads_flat(dbf.encode("utf-8"), "dbf")
+
+    out = io.BytesIO()
+    canmatrix.formats.dump(matrix, out, "dbc")
+
+    assert b'BA_ "GenSigStartValue" SG_ 291 Sig "n/a";' in out.getvalue()
+    assert canmatrix.formats.loads_flat(out.getvalue(), "dbc").frames[0].signals[0].initial_value == 0
+
+
 def test_int_attribute_zero():
     db = CanMatrix()
     frame = Frame("some Frame")
