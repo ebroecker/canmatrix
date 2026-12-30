@@ -97,6 +97,25 @@ def _get_float(value):
     return FloatFactory.get_float(value)
 
 
+def _convert_factor(value):
+    # type: (typing.Any) -> canmatrix.types.PhysicalValue
+    """Named attrs converter for Signal.factor: 0 is replaced by 1.0 (#315)."""
+    converted = FloatFactory.get_float(value)
+    return converted if converted != 0 else FloatFactory.get_float(1.0)
+
+
+def _convert_initial_value(value):
+    # type: (typing.Any) -> canmatrix.types.PhysicalValue
+    """Named attrs converter for Signal.initial_value (#315)."""
+    return FloatFactory.get_float(value) if value is not None else 0.0
+
+
+def _convert_optional_float(value):
+    # type: (typing.Any) -> canmatrix.types.OptionalPhysicalValue
+    """Named attrs converter for Signal.min/Signal.max: None passes through (#315)."""
+    return FloatFactory.get_float(value) if value is not None else value
+
+
 @attr.s(eq=False)
 class Signal(object):
     """
@@ -124,13 +143,7 @@ class Signal(object):
     is_little_endian = attr.ib(default=True)  # type: bool
     is_signed = attr.ib(default=True)  # type: bool
     offset = attr.ib(converter=_get_float)  # type: canmatrix.types.PhysicalValue
-    factor = attr.ib(
-        converter=lambda value, float_factory=float_factory: (
-            float_factory(value)
-            if float_factory(value) != 0
-            else float_factory(1.0)
-        )
-    )  # type: canmatrix.types.PhysicalValue
+    factor = attr.ib(converter=_convert_factor)  # type: canmatrix.types.PhysicalValue
 
     unit = attr.ib(default="")  # type: str
     receivers = attr.ib(factory=list)  # type: typing.MutableSequence[str]
@@ -157,21 +170,9 @@ class Signal(object):
     calc_max_for_none = attr.ib(default=True)  # type: bool
 
     cycle_time = attr.ib(default=0)  # type: int
-    initial_value = attr.ib(
-        converter=lambda value, float_factory=float_factory: (
-            float_factory(value)
-            if value is not None
-            else 0.0
-        )
-    )  # type: canmatrix.types.PhysicalValue
+    initial_value = attr.ib(converter=_convert_initial_value)  # type: canmatrix.types.PhysicalValue
     scale_ranges = attr.ib(factory=list)
-    min = attr.ib(
-        converter=lambda value, float_factory=float_factory: (
-            float_factory(value)
-            if value is not None
-            else value
-        )
-    )  # type: typing.Union[int, decimal.Decimal, None]
+    min = attr.ib(converter=_convert_optional_float)  # type: canmatrix.types.OptionalPhysicalValue
 
     short_name = attr.ib(default="")  # type: str
 
@@ -197,13 +198,7 @@ class Signal(object):
     def set_default_min(self):  # type: () -> canmatrix.types.OptionalPhysicalValue
         return self.set_min()
 
-    max = attr.ib(
-        converter=lambda value, float_factory=float_factory: (
-            float_factory(value)
-            if value is not None
-            else value
-        )
-    )  # type: canmatrix.types.OptionalPhysicalValue
+    max = attr.ib(converter=_convert_optional_float)  # type: canmatrix.types.OptionalPhysicalValue
     @max.default
     def set_default_max(self):
         return self.set_max()
