@@ -172,3 +172,45 @@ def test_mapped_object_that_is_not_in_the_dictionary():
         frame = load_eds(eds.replace("DefaultValue=0x" + missing, "DefaultValue=0x2FFF")).frame_by_name("TPDO_1")
         assert [signal.name for signal in frame.signals] == names
         assert frame.size == 7
+
+
+@pytest.mark.parametrize("product_name", ("", "ProductName=\n"))
+def test_missing_product_name(product_name):
+    eds = create_eds((0x2000, "Value", 0x05, 8)).replace("ProductName=Device\n", product_name)
+    matrix = load_eds(eds)
+    assert [ecu.name for ecu in matrix.ecus] == ["DUMMY", "PLC"]
+    assert matrix.frame_by_name("TPDO_1").transmitters == ["DUMMY"]
+
+
+def test_missing_number_of_mapped_objects():
+    eds = create_eds((0x2000, "First", 0x05, 8), (0x2001, "Second", 0x06, 16))
+    expected = load_eds(eds).frame_by_name("TPDO_1")
+    frame = load_eds(eds.replace("DefaultValue=2\n", "")).frame_by_name("TPDO_1")
+    assert [signal.name for signal in frame.signals] == ["First", "Second"]
+    assert [signal.start_bit for signal in frame.signals] == [0, 8]
+    assert frame.size == expected.size == 3
+
+
+def test_compact_mapping_without_default_values():
+    """Such a mapping does not tell which objects are mapped, but the file can be loaded."""
+    eds = create_eds((0x2000, "Value", 0x05, 8))
+    start = eds.index("[1A00]")
+    eds = eds[:start] + textwrap.dedent("""\
+        [1A00]
+        ParameterName=TPDO 1 mapping
+        ObjectType=0x8
+        DataType=0x0007
+        AccessType=rw
+        CompactSubObj=1
+        """) + eds[eds.index("[2000]"):]
+    matrix = load_eds(eds)
+    assert matrix.frame_by_name("TPDO_1").signals == []
+    assert matrix.frame_by_name("SDO_receive").signal_by_name("Value").size == 8
+
+
+@pytest.mark.parametrize("data_type", (0x00, 0x0E, 0x17))
+def test_reserved_data_types_are_only_loaded_in_pdos(data_type):
+    matrix = load_objects((0x2000, "Reserved", data_type, 8), (0x2001, "Value", 0x05, 8))
+    assert matrix.frame_by_name("SDO_receive").signal_by_name("Reserved") is None
+    frame = matrix.frame_by_name("TPDO_1")
+    assert [(signal.name, signal.start_bit) for signal in frame.signals] == [("Reserved", 0), ("Value", 8)]
