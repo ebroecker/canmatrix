@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 import io
 
+import lxml.etree
 import pytest
 
 import canmatrix
@@ -195,3 +196,30 @@ def test_selector_value_outside_raw_range_fails_before_writing():
         canmatrix.formats.dump({"": db}, output, "arxml")
 
     assert output.getvalue() == b""
+
+
+@pytest.mark.parametrize("ar_version", ["3.2.3", "4.1.0"])
+def test_pdu_positions_with_most_significant_byte_first(ar_version):
+    frame = canmatrix.Frame("IndependentMux", arbitration_id=0x103, size=8)
+    frame.is_complex_multiplexed = True
+    add_selector(frame, "RootA", 0, is_little_endian=False)
+    add_payload(frame, "PayloadA", 8, "RootA", [[1, 2]], is_little_endian=False)
+    add_selector(frame, "RootB", 16, is_little_endian=False)
+    add_payload(frame, "PayloadB", 24, "RootB", [[3, 4]], is_little_endian=False)
+    add_payload(frame, "StaticPayload", 32, is_little_endian=False)
+    _, xml = roundtrip(frame, ar_version)
+
+    # the same PDU positions, written with the most significant byte first
+    root = lxml.etree.fromstring(xml)
+    positions = []
+    for mapping in root.iter("{*}PDU-TO-FRAME-MAPPING"):
+        mapping.find("{*}PACKING-BYTE-ORDER").text = "MOST-SIGNIFICANT-BYTE-FIRST"
+        position = mapping.find("{*}START-POSITION")
+        position.text = str(int(position.text) + 7)
+        positions.append(position.text)
+    assert positions == ["7", "23", "39"]
+
+    loaded = canmatrix.formats.loads_flat(lxml.etree.tostring(root), "arxml")
+    decoded = loaded.frames[0].decode(bytes([2, 7, 4, 8, 9, 0, 0, 0]))
+    assert {name: value.raw_value for name, value in decoded.items()} == {
+        "RootA": 2, "PayloadA": 7, "RootB": 4, "PayloadB": 8, "StaticPayload": 9}
