@@ -48,6 +48,23 @@ jobs:
         parallel: true
         path-to-lcov: ./coverage.lcov
 
+  ccl-generator:
+    name: CCL generator (C build + self tests)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -e .[ccl] pytest
+    - name: Run CCL generator tests (includes gcc C build and runtime self tests)
+      run: |
+        pytest tests/test_ccl_generator.py -v -o addopts=""
+
   coveralls:
     needs: test
     runs-on: ubuntu-latest
