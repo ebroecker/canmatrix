@@ -32,7 +32,7 @@ import re
 import typing
 from builtins import *
 
-# import canmatrix
+import canmatrix.utils
 from canmatrix.Frame import Frame
 from canmatrix.Signal import Signal
 from canmatrix._canmatrix import CanMatrix
@@ -105,15 +105,6 @@ def _arbitration_id(frame_id, frame_format):  # type: (str, typing.Optional[str]
 
 def _frame_format(frame):  # type: (Frame) -> str
     return 'X' if frame.arbitration_id.extended else 'S'
-
-
-def decode_cycle_time(value):
-    # type: (typing.Any) -> int
-    try:
-        return int(float(value))
-    except (ValueError, OverflowError):
-        # the attribute can be empty or no number
-        return 0
 
 
 def set_initial_value(signal, start_value):
@@ -376,9 +367,9 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
     start_value_define = db.signal_defines.get("GenSigStartValue")
     default_start_value = start_value_define.defaultValue if start_value_define is not None else None
     for frame in db.frames:
-        frame.cycle_time = decode_cycle_time(frame.attributes.get("GenMsgCycleTime", 0))
+        frame.cycle_time = canmatrix.utils.decode_cycle_time(frame.attribute("GenMsgCycleTime", db=db))
         for signal in frame.signals:
-            signal.cycle_time = decode_cycle_time(signal.attributes.get("GenSigCycleTime", 0))
+            signal.cycle_time = canmatrix.utils.decode_cycle_time(signal.attribute("GenSigCycleTime", db=db))
             set_initial_value(signal, signal.attributes.get("GenSigStartValue", default_start_value))
     free_signals_dummy_frame = db.frame_by_name("VECTOR__INDEPENDENT_SIG_MSG")
     if free_signals_dummy_frame is not None and free_signals_dummy_frame.arbitration_id == 0x40000000:
@@ -397,6 +388,7 @@ def dump(mydb, f, **options):
     dbf_export_encoding = options.get("dbfExportEncoding", 'iso-8859-1')
     ignore_encoding_errors = options.get("ignoreEncodingErrors", "strict")
     db.enum_attribs_to_keys()
+    free_signals_dummy_frame = None
     if len(db.signals) > 0:
         free_signals_dummy_frame = Frame("VECTOR__INDEPENDENT_SIG_MSG")
         # set arbitration id manualy, constructor would not allow this special id
@@ -432,11 +424,10 @@ def dump(mydb, f, **options):
         db.add_signal_defines("GenSigStartValue", 'FLOAT 0 100000000000')
 
     for frame in db.frames:
-        if frame.cycle_time != 0:
-            frame.add_attribute("GenMsgCycleTime", frame.cycle_time)
+        if frame is not free_signals_dummy_frame:
+            canmatrix.utils.set_cycle_time_attribute(frame, "GenMsgCycleTime", db)
         for signal in frame.signals:
-            if signal.cycle_time != 0:
-                signal.add_attribute("GenSigCycleTime", signal.cycle_time)
+            canmatrix.utils.set_cycle_time_attribute(signal, "GenSigCycleTime", db)
             if signal.phys2raw(None) != 0 and not db.signal_defines["GenSigStartValue"].defaultValue:
                 signal.add_attribute("GenSigStartValue", signal.phys2raw(None))
 

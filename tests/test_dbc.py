@@ -542,6 +542,72 @@ def test_cycle_time_handling():
     canmatrix.formats.dump({"aa":matrix}, outdbc, "kcd")
 
 
+CYCLE_TIME_DEFAULTS = textwrap.dedent(u'''\
+    BO_ 1 Default: 8 Vector__XXX
+     SG_ sig1 : 0|8@1+ (1,0) [0|0] "" Vector__XXX
+     SG_ sig2 : 8|8@1+ (1,0) [0|0] "" Vector__XXX
+
+    BO_ 2 Own: 8 Vector__XXX
+     SG_ sig1 : 0|8@1+ (1,0) [0|0] "" Vector__XXX
+
+    BO_ 3 Zero: 8 Vector__XXX
+     SG_ sig1 : 0|8@1+ (1,0) [0|0] "" Vector__XXX
+
+    BA_DEF_ BO_ "GenMsgCycleTime" INT 0 65535;
+    BA_DEF_ SG_ "GenSigCycleTime" INT 0 65535;
+    BA_DEF_DEF_ "GenMsgCycleTime" 100;
+    BA_DEF_DEF_ "GenSigCycleTime" 50;
+    BA_ "GenMsgCycleTime" BO_ 2 20;
+    BA_ "GenMsgCycleTime" BO_ 3 0;
+    BA_ "GenSigCycleTime" SG_ 1 sig2 10;
+    BA_ "GenSigCycleTime" SG_ 3 sig1 0;
+''')
+
+
+def _cycle_times(matrix):
+    return {frame.name: [frame.cycle_time] + [signal.cycle_time for signal in frame.signals] for frame in matrix.frames}
+
+
+def test_cycle_time_from_default():
+    matrix = canmatrix.formats.loads_flat(CYCLE_TIME_DEFAULTS, "dbc")
+
+    assert _cycle_times(matrix) == {"Default": [100, 50, 10], "Own": [20, 50], "Zero": [0, 0]}
+
+
+@pytest.mark.parametrize("export_type", ["dbc", "dbf"])
+def test_export_cycle_time_with_default(export_type):
+    matrix = canmatrix.formats.loads_flat(CYCLE_TIME_DEFAULTS, "dbc")
+
+    out = io.BytesIO()
+    canmatrix.formats.dump(matrix, out, export_type)
+    exported = canmatrix.formats.loads_flat(out.getvalue(), export_type)
+    # the default is enough for the first frame
+    assert "GenMsgCycleTime" not in exported.frame_by_name("Default").attributes
+    assert _cycle_times(exported) == _cycle_times(matrix)
+
+    matrix.frame_by_name("Default").cycle_time = 0
+    matrix.frame_by_name("Own").cycle_time = 100
+    matrix.frame_by_name("Own").signals[0].cycle_time = 0
+    matrix.frame_by_name("Zero").cycle_time = 5
+    out = io.BytesIO()
+    canmatrix.formats.dump(matrix, out, export_type)
+    exported = canmatrix.formats.loads_flat(out.getvalue(), export_type)
+    assert _cycle_times(exported) == {"Default": [0, 50, 10], "Own": [100, 0], "Zero": [5, 0]}
+
+
+@pytest.mark.parametrize("default", ['', 'BA_DEF_DEF_ "GenMsgCycleTime" "";'])
+def test_cycle_time_without_usable_default(default):
+    matrix = canmatrix.formats.loads_flat(textwrap.dedent(u'''\
+        BO_ 1 Frame_1: 8 Vector__XXX
+         SG_ sig1 : 0|8@1+ (1,0) [0|0] "" Vector__XXX
+
+        BA_DEF_ BO_ "GenMsgCycleTime" STRING ;
+        {}
+    ''').format(default), "dbc")
+
+    assert matrix.frames[0].cycle_time == 0
+
+
 def test_keep_cycle_time_defines():
     dbc = io.BytesIO(textwrap.dedent(u'''\
         BO_ 17 Frame_1: 8 Vector__XXX
