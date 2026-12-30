@@ -134,3 +134,43 @@ def test_added_and_removed_signal_comment(old, new):
     changes = [child.changes for child in result.children if child.type == "comment"]
     assert changes == [[old or "", new or ""]]
 
+
+def _changes(result, name):
+    return [child.changes for child in result.children if child.type == name]
+
+
+def test_changed_cycle_times():
+    old, new = Frame("f", cycle_time=10), Frame("f", cycle_time=100)
+    result = canmatrix.compare.compare_frame(old, new)
+    assert _changes(result, "cycle time") == [[10, 100]]
+    assert _changes(canmatrix.compare.compare_frame(old, old), "cycle time") == []
+
+    result = canmatrix.compare.compare_signal(Signal("s", cycle_time=20), Signal("s"))
+    assert _changes(result, "cycle time") == [[20, 0]]
+
+
+def test_changed_cycle_time_in_output(tmpdir, run):
+    files = []
+    for cycle_time in (10, 100):
+        db = canmatrix.CanMatrix()
+        db.add_frame(Frame("f", arbitration_id=1, size=8, cycle_time=cycle_time))
+        files.append(str(tmpdir.join("{}.kcd".format(cycle_time))))
+        canmatrix.formats.dumpp({"": db}, files[-1])
+    output = "".join(run(*files).outlines)
+    assert "cycle time changed" in output
+    assert "old: 10 new: 100" in output
+
+
+def test_changed_multiplexer_values():
+    def signal(*value_ranges):
+        result = Signal("s", multiplex=1)
+        result.add_multiplexer_condition("Mode", value_ranges)
+        return result
+
+    result = canmatrix.compare.compare_signal(signal([1, 1], [3, 5]), signal([1, 1], [3, 7]))
+    assert _changes(result, "multiplexer condition") == [["Mode 1, 3-5", "Mode 1, 3-7"]]
+
+    # the order does not matter, and simple multiplexing has no name of the multiplexor in some formats
+    for other in (signal([3, 5], [1, 1]), Signal("s", multiplex=1)):
+        result = canmatrix.compare.compare_signal(signal([1, 1], [3, 5]), other)
+        assert _changes(result, "multiplexer condition") == []
