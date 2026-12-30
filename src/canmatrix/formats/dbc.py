@@ -102,6 +102,17 @@ def check_define(define):  # type: (canmatrix.Define) -> None
         define.type = "STRING"
 
 
+def _start_value_is_exported(signal, define):
+    # type: (Signal, typing.Optional[canmatrix.Define]) -> bool
+    """Check if the start value needs an attribute, because an import would not get it otherwise."""
+    raw_value = signal.attributes.get("GenSigStartValue", define.defaultValue if define is not None else None)
+    if raw_value in (None, ""):
+        # an import uses the physical value 0 or the minimum, but other tools use the raw value 0
+        default_value = 0 if signal.min <= 0 <= signal.max else signal.min
+        return signal.phys2raw(None) != 0 or signal.phys2raw(default_value) != 0
+    return signal.float_factory(raw_value) * signal.factor + signal.offset != signal.initial_value
+
+
 def create_define(data_type, define, define_type, defaults):
     # type: (str, canmatrix.Define, str, typing.MutableMapping[str, str]) -> str
     check_define(define)
@@ -262,7 +273,8 @@ def dump(in_db, f, **options):
     output_names = collections.defaultdict(dict)  # type: typing.Dict[canmatrix.Frame, typing.Dict[canmatrix.Signal, str]]
 
     # the define has to exist before the attributes of the first signal are set
-    if any(signal.phys2raw(None) != 0 for frame in db.frames for signal in frame.signals):
+    start_value_define = db.signal_defines.get("GenSigStartValue")
+    if any(_start_value_is_exported(signal, start_value_define) for frame in db.frames for signal in frame.signals):
         db.add_signal_defines("GenSigStartValue", 'FLOAT 0 100000000000')
 
     for frame in db.frames:
@@ -316,9 +328,8 @@ def dump(in_db, f, **options):
             if signal.cycle_time != 0:
                 signal.add_attribute("GenSigCycleTime", signal.cycle_time)
             if "GenSigStartValue" in db.signal_defines:
-                if signal.phys2raw(None) != 0:
-                    if db.signal_defines["GenSigStartValue"].defaultValue is None:
-                        signal.add_attribute("GenSigStartValue", signal.phys2raw(None))
+                if _start_value_is_exported(signal, db.signal_defines["GenSigStartValue"]):
+                    signal.add_attribute("GenSigStartValue", signal.phys2raw(None))
                         
             name = normalized_names[signal]
             if compatibility:
