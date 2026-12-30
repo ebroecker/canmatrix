@@ -558,6 +558,54 @@ def test_keep_cycle_time_defines():
     assert 'BA_DEF_DEF_ "GenMsgCycleTime" 0' in outdbc.getvalue().decode('utf8')
 
 
+def test_cycle_time_default_of_the_define():
+    dbc = io.BytesIO(textwrap.dedent(u'''        BO_ 17 WithDefault: 8 Vector__XXX
+        SG_ sig1 : 0|8@1- (1,0) [0|0] "" Vector__XXX
+
+        BO_ 18 WithOwnValue: 8 Vector__XXX
+        SG_ sig1 : 0|8@1- (1,0) [0|0] "" Vector__XXX
+
+        BO_ 19 NotCyclic: 8 Vector__XXX
+        SG_ sig1 : 0|8@1- (1,0) [0|0] "" Vector__XXX
+
+        BA_DEF_ BO_  "GenMsgCycleTime" INT 0 3600000;
+        BA_DEF_DEF_  "GenMsgCycleTime" 100;
+        BA_ "GenMsgCycleTime" BO_ 18 20;
+        BA_ "GenMsgCycleTime" BO_ 19 0;
+    ''').encode('utf-8'))
+    matrix = canmatrix.formats.dbc.load(dbc, dbcImportEncoding="utf8")
+    cycle_times = {"WithDefault": 100, "WithOwnValue": 20, "NotCyclic": 0}
+    assert {frame.name: frame.cycle_time for frame in matrix.frames} == cycle_times
+
+    # the frame with the default needs no value of its own in the file
+    outdbc = io.BytesIO()
+    canmatrix.formats.dump(matrix, outdbc, "dbc")
+    assert 'BA_ "GenMsgCycleTime" BO_ 17 ' not in outdbc.getvalue().decode('utf8')
+
+    # a cycle time that was changed to zero must not come back as the default
+    matrix.frame_by_name("WithDefault").cycle_time = 0
+    outdbc = io.BytesIO()
+    canmatrix.formats.dump(matrix, outdbc, "dbc")
+    matrix = canmatrix.formats.loads_flat(outdbc.getvalue(), import_type="dbc")
+    cycle_times["WithDefault"] = 0
+    assert {frame.name: frame.cycle_time for frame in matrix.frames} == cycle_times
+
+
+@pytest.mark.parametrize("define, default", [
+    ('ENUM "NoCycle","Fast"', '"NoCycle"'),
+    ('STRING', '"unknown"'),
+])
+def test_cycle_time_ignores_a_default_without_a_number(define, default):
+    dbc = io.BytesIO(textwrap.dedent(u'''        BO_ 17 Frame_1: 8 Vector__XXX
+        SG_ sig1 : 0|8@1- (1,0) [0|0] "" Vector__XXX
+
+        BA_DEF_ BO_  "GenMsgCycleTime" {};
+        BA_DEF_DEF_  "GenMsgCycleTime" {};
+    ''').format(define, default).encode('utf-8'))
+    matrix = canmatrix.formats.dbc.load(dbc, dbcImportEncoding="utf8")
+    assert matrix.frames[0].cycle_time == 0
+
+
 def test_unique_signal_names():
     db = CanMatrix()
     frame = Frame("some Frame")

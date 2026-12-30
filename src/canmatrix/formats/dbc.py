@@ -149,6 +149,16 @@ def replace_ecu_names(db, new_names):
         env_var["accessNodes"] = [new_names.get(name, name) for name in env_var["accessNodes"]]
 
 
+def get_frame_cycle_time(frame, db):
+    # type: (canmatrix.Frame, canmatrix.CanMatrix) -> int
+    """Get GenMsgCycleTime of a frame, or its default (BA_DEF_DEF_) if the frame has no own value."""
+    cycle_time = frame.attributes.get("GenMsgCycleTime")
+    define = db.frame_defines.get("GenMsgCycleTime")
+    if cycle_time is None and define is not None and define.type in ("INT", "HEX", "FLOAT"):
+        cycle_time = define.defaultValue
+    return int(float(cycle_time or 0))
+
+
 def dump(in_db, f, **options):
     # type: (canmatrix.CanMatrix, typing.IO, **typing.Any) -> None
     # create copy because export changes database
@@ -309,7 +319,9 @@ def dump(in_db, f, **options):
 
         numbered_names = collections.OrderedDict()  # type: ignore
 
-        if frame.cycle_time != 0:
+        # a 0 does not replace an own value: the json import sets only the attribute
+        has_own_value = "GenMsgCycleTime" in frame.attributes
+        if frame.cycle_time != get_frame_cycle_time(frame, db) and (frame.cycle_time != 0 or not has_own_value):
             frame.add_attribute("GenMsgCycleTime", frame.cycle_time)
 
         for signal in frame.signals:
@@ -1163,7 +1175,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                         signal.attributes[define] = unescape_quotes(signal.attributes[define][1:-1])
     # read the cycle times after the quotes of STRING attributes are removed
     for frame in db.frames:
-        frame.cycle_time = int(float(frame.attributes.get("GenMsgCycleTime", 0)))
+        frame.cycle_time = get_frame_cycle_time(frame, db)
         for signal in frame.signals:
             signal.cycle_time = int(signal.attributes.get("GenSigCycleTime", 0))
 
