@@ -542,6 +542,72 @@ def test_cycle_time_handling():
     canmatrix.formats.dump({"aa":matrix}, outdbc, "kcd")
 
 
+CYCLE_TIME_DEFAULTS = textwrap.dedent(u'''\
+    BO_ 1 Default: 8 Vector__XXX
+     SG_ sig1 : 0|8@1+ (1,0) [0|0] "" Vector__XXX
+     SG_ sig2 : 8|8@1+ (1,0) [0|0] "" Vector__XXX
+
+    BO_ 2 Own: 8 Vector__XXX
+     SG_ sig1 : 0|8@1+ (1,0) [0|0] "" Vector__XXX
+
+    BO_ 3 Zero: 8 Vector__XXX
+     SG_ sig1 : 0|8@1+ (1,0) [0|0] "" Vector__XXX
+
+    BA_DEF_ BO_ "GenMsgCycleTime" INT 0 65535;
+    BA_DEF_ SG_ "GenSigCycleTime" INT 0 65535;
+    BA_DEF_DEF_ "GenMsgCycleTime" 100;
+    BA_DEF_DEF_ "GenSigCycleTime" 50;
+    BA_ "GenMsgCycleTime" BO_ 2 20;
+    BA_ "GenMsgCycleTime" BO_ 3 0;
+    BA_ "GenSigCycleTime" SG_ 1 sig2 10;
+    BA_ "GenSigCycleTime" SG_ 3 sig1 0;
+''')
+
+
+def _cycle_times(matrix):
+    return {frame.name: [frame.cycle_time] + [signal.cycle_time for signal in frame.signals] for frame in matrix.frames}
+
+
+def test_cycle_time_from_default():
+    matrix = canmatrix.formats.loads_flat(CYCLE_TIME_DEFAULTS, "dbc")
+
+    assert _cycle_times(matrix) == {"Default": [100, 50, 10], "Own": [20, 50], "Zero": [0, 0]}
+
+
+@pytest.mark.parametrize("export_type", ["dbc", "dbf"])
+def test_export_cycle_time_with_default(export_type):
+    matrix = canmatrix.formats.loads_flat(CYCLE_TIME_DEFAULTS, "dbc")
+
+    out = io.BytesIO()
+    canmatrix.formats.dump(matrix, out, export_type)
+    exported = canmatrix.formats.loads_flat(out.getvalue(), export_type)
+    # the default is enough for the first frame
+    assert "GenMsgCycleTime" not in exported.frame_by_name("Default").attributes
+    assert _cycle_times(exported) == _cycle_times(matrix)
+
+    matrix.frame_by_name("Default").cycle_time = 0
+    matrix.frame_by_name("Own").cycle_time = 100
+    matrix.frame_by_name("Own").signals[0].cycle_time = 0
+    matrix.frame_by_name("Zero").cycle_time = 5
+    out = io.BytesIO()
+    canmatrix.formats.dump(matrix, out, export_type)
+    exported = canmatrix.formats.loads_flat(out.getvalue(), export_type)
+    assert _cycle_times(exported) == {"Default": [0, 50, 10], "Own": [100, 0], "Zero": [5, 0]}
+
+
+@pytest.mark.parametrize("default", ['', 'BA_DEF_DEF_ "GenMsgCycleTime" "";'])
+def test_cycle_time_without_usable_default(default):
+    matrix = canmatrix.formats.loads_flat(textwrap.dedent(u'''\
+        BO_ 1 Frame_1: 8 Vector__XXX
+         SG_ sig1 : 0|8@1+ (1,0) [0|0] "" Vector__XXX
+
+        BA_DEF_ BO_ "GenMsgCycleTime" STRING ;
+        {}
+    ''').format(default), "dbc")
+
+    assert matrix.frames[0].cycle_time == 0
+
+
 def test_keep_cycle_time_defines():
     dbc = io.BytesIO(textwrap.dedent(u'''\
         BO_ 17 Frame_1: 8 Vector__XXX
@@ -790,6 +856,98 @@ def test_start_value_of_every_signal():
     assert lines == ['BA_ "GenSigStartValue" SG_ 291 Sig{} {};'.format(*item) for item in enumerate([40, 30, 45])]
     signals = canmatrix.formats.loads_flat(outdbc.getvalue(), "dbc").frames[0].signals
     assert [signal.initial_value for signal in signals] == [0, -10, 5]
+
+
+@pytest.mark.parametrize("default", ["", 'BA_DEF_DEF_ "GenSigStartValue" 10;'])
+def test_changed_start_value(default):
+    dbc = textwrap.dedent(u'''\
+        BO_ 1 Msg: 8 Vector__XXX
+         SG_ Own : 0|8@1+ (0.5,-20) [-20|100] "" Vector__XXX
+         SG_ Default : 8|8@1+ (0.5,-20) [-20|100] "" Vector__XXX
+
+        BA_DEF_ SG_ "GenSigStartValue" FLOAT 0 255;
+        {}
+        BA_ "GenSigStartValue" SG_ 1 Own 50;
+    ''').format(default)
+
+    def export(matrix):
+        out = io.BytesIO()
+        canmatrix.formats.dump(matrix, out, "dbc")
+        return out.getvalue()
+
+    matrix = canmatrix.formats.loads_flat(dbc, "dbc")
+    own, other = matrix.frames[0].signals
+    assert (own.initial_value, other.initial_value) == (5, -15 if default else 0)
+    # the default of the attribute is enough for a signal that nobody changed
+    assert (b"SG_ 1 Default" in export(matrix)) == (not default)
+
+    # -20 has the raw value 0
+    for start_values in ((30, 40), (-20, -20), (-15, 5)):
+        own.initial_value, other.initial_value = start_values
+        signals = canmatrix.formats.loads_flat(export(matrix), "dbc").frames[0].signals
+        assert tuple(signal.initial_value for signal in signals) == start_values
+
+
+def test_start_value_with_raw_value_zero():
+    db = CanMatrix()
+    frame = Frame("Msg", arbitration_id=0x123, size=8)
+    frame.add_signal(Signal("Temp", size=8, is_signed=False, offset=-40, initial_value=-40))
+    db.add_frame(frame)
+
+    out = io.BytesIO()
+    canmatrix.formats.dump(db, out, "dbc")
+
+    assert b'BA_ "GenSigStartValue" SG_ 291 Temp 0;' in out.getvalue()
+    assert canmatrix.formats.loads_flat(out.getvalue(), "dbc").frames[0].signals[0].initial_value == -40
+
+
+@pytest.mark.parametrize("default", [None, "", "5", "unknown"])
+@pytest.mark.parametrize("value", ["", "n/a", "0x10", "7"])
+def test_keep_start_value_attribute(default, value):
+    db = CanMatrix()
+    frame = Frame("Msg", arbitration_id=0x123, size=8)
+    signal = Signal("Sig", size=8, is_signed=False)
+    signal.add_attribute("GenSigStartValue", value)
+    frame.add_signal(signal)
+    db.add_frame(frame)
+    db.add_signal_defines("GenSigStartValue", "STRING")
+    if default is not None:
+        db.add_define_default("GenSigStartValue", default)
+
+    out = io.BytesIO()
+    canmatrix.formats.dump(db, out, "dbc")
+    assert 'BA_ "GenSigStartValue" SG_ 291 Sig "{}";'.format(value) in out.getvalue().decode("utf8")
+
+    signal.initial_value = 20
+    out = io.BytesIO()
+    canmatrix.formats.dump(db, out, "dbc")
+    assert 'BA_ "GenSigStartValue" SG_ 291 Sig "20";' in out.getvalue().decode("utf8")
+    assert canmatrix.formats.loads_flat(out.getvalue(), "dbc").frames[0].signals[0].initial_value == 20
+
+
+def test_start_value_that_is_no_number_from_dbf():
+    dbf = textwrap.dedent(u'''\
+        [START_MSG] Msg,291,8,1,1,S,testBU
+        [START_SIGNALS] Sig,8,1,0,U,255,0,1,0,1,,,
+        [END_MSG]
+        [START_PARAM]
+        [START_PARAM_SIG]
+        "GenSigStartValue",STRING,
+        [END_PARAM_SIG]
+        [END_PARAM]
+        [START_PARAM_VAL]
+        [START_PARAM_SIG_VAL]
+        291,S,Sig,"GenSigStartValue",n/a
+        [END_PARAM_SIG_VAL]
+        [END_PARAM_VAL]
+    ''')
+    matrix = canmatrix.formats.loads_flat(dbf.encode("utf-8"), "dbf")
+
+    out = io.BytesIO()
+    canmatrix.formats.dump(matrix, out, "dbc")
+
+    assert b'BA_ "GenSigStartValue" SG_ 291 Sig "n/a";' in out.getvalue()
+    assert canmatrix.formats.loads_flat(out.getvalue(), "dbc").frames[0].signals[0].initial_value == 0
 
 
 def test_int_attribute_zero():

@@ -102,6 +102,23 @@ def check_define(define):  # type: (canmatrix.Define) -> None
         define.type = "STRING"
 
 
+def _start_value_is_exported(signal, define):
+    # type: (Signal, typing.Optional[canmatrix.Define]) -> bool
+    """Check if the start value needs an attribute, because an import would not get it otherwise."""
+    raw_value = signal.phys2raw(None)
+    if signal.initial_value == raw_value == 0 and "GenSigStartValue" in signal.attributes:
+        # nobody set the start value, so the attribute is kept
+        return False
+    exported_value = signal.attributes.get("GenSigStartValue", define.defaultValue if define is not None else None)
+    try:
+        return signal.float_factory(exported_value) * signal.factor + signal.offset != signal.initial_value
+    except (ArithmeticError, TypeError, ValueError):
+        # The value is missing, empty or no number. An import uses the physical value 0 or the minimum then,
+        # but other tools use the raw value 0.
+        default_value = 0 if signal.min <= 0 <= signal.max else signal.min
+        return raw_value != 0 or signal.phys2raw(default_value) != 0
+
+
 def create_define(data_type, define, define_type, defaults):
     # type: (str, canmatrix.Define, str, typing.MutableMapping[str, str]) -> str
     check_define(define)
@@ -262,7 +279,9 @@ def dump(in_db, f, **options):
     output_names = collections.defaultdict(dict)  # type: typing.Dict[canmatrix.Frame, typing.Dict[canmatrix.Signal, str]]
 
     # the define has to exist before the attributes of the first signal are set
-    if any(signal.phys2raw(None) != 0 for frame in db.frames for signal in frame.signals):
+    start_value_define = db.signal_defines.get("GenSigStartValue")
+    if any(signal.phys2raw(None) != 0 or _start_value_is_exported(signal, start_value_define)
+           for frame in db.frames for signal in frame.signals):
         db.add_signal_defines("GenSigStartValue", 'FLOAT 0 100000000000')
 
     for frame in db.frames:
@@ -309,16 +328,14 @@ def dump(in_db, f, **options):
 
         numbered_names = collections.OrderedDict()  # type: ignore
 
-        if frame.cycle_time != 0:
-            frame.add_attribute("GenMsgCycleTime", frame.cycle_time)
+        if frame is not free_signals_dummy_frame:
+            canmatrix.utils.set_cycle_time_attribute(frame, "GenMsgCycleTime", db)
 
         for signal in frame.signals:
-            if signal.cycle_time != 0:
-                signal.add_attribute("GenSigCycleTime", signal.cycle_time)
+            canmatrix.utils.set_cycle_time_attribute(signal, "GenSigCycleTime", db)
             if "GenSigStartValue" in db.signal_defines:
-                if signal.phys2raw(None) != 0:
-                    if db.signal_defines["GenSigStartValue"].defaultValue is None:
-                        signal.add_attribute("GenSigStartValue", signal.phys2raw(None))
+                if _start_value_is_exported(signal, db.signal_defines["GenSigStartValue"]):
+                    signal.add_attribute("GenSigStartValue", signal.phys2raw(None))
                         
             name = normalized_names[signal]
             if compatibility:
@@ -1122,12 +1139,13 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
 
         renamed_signals = {}
         for signal in frame.signals:
-            if "GenSigStartValue" in db.signal_defines \
-                    and db.signal_defines["GenSigStartValue"].defaultValue is not None:
-                default_value = float_factory(db.signal_defines["GenSigStartValue"].defaultValue)
-            else:
-                default_value = signal.phys2raw(None)
-            gen_sig_start_value = float_factory(signal.attributes.get("GenSigStartValue", default_value))
+            start_value = signal.attribute("GenSigStartValue", db=db)
+            try:
+                # STRING attributes are still in quotes here
+                gen_sig_start_value = float_factory(str(start_value).strip('"'))
+            except (ArithmeticError, ValueError):
+                # the attribute can be missing, empty or no number
+                gen_sig_start_value = float_factory(signal.phys2raw(None))
             signal.initial_value = (gen_sig_start_value * signal.factor) + signal.offset
             if signal.attribute("SystemSignalLongSymbol") is not None:
                 old_name = signal.name
@@ -1163,9 +1181,9 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                         signal.attributes[define] = unescape_quotes(signal.attributes[define][1:-1])
     # read the cycle times after the quotes of STRING attributes are removed
     for frame in db.frames:
-        frame.cycle_time = int(float(frame.attributes.get("GenMsgCycleTime", 0)))
+        frame.cycle_time = canmatrix.utils.decode_cycle_time(frame.attribute("GenMsgCycleTime", db=db))
         for signal in frame.signals:
-            signal.cycle_time = int(signal.attributes.get("GenSigCycleTime", 0))
+            signal.cycle_time = canmatrix.utils.decode_cycle_time(signal.attribute("GenSigCycleTime", db=db))
 
     db.enum_attribs_to_values()
     for frame in db.frames:

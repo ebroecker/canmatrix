@@ -86,6 +86,54 @@ def test_multiplexed_i_pdu_of_autosar_4(byte_order, start_position, static_part)
         assert {key: value.raw_value for key, value in decoded.items()} == expected
 
 
+@pytest.mark.parametrize("names", [("Selector", "Selector"), ("SelectorA", "SelectorB")])
+@pytest.mark.parametrize("byte_order, start_position, selector_start", [
+    ("MOST-SIGNIFICANT-BYTE-FIRST", 7, 0),
+    ("MOST-SIGNIFICANT-BYTE-LAST", 6, 6),
+    # the signal has another byte order than the field, but the same bits
+    ("MOST-SIGNIFICANT-BYTE-LAST", 6, 0),
+])
+def test_selector_mapped_in_dynamic_part(byte_order, start_position, selector_start, names):
+    import io
+
+    is_little_endian = selector_start == 6
+    db = canmatrix.CanMatrix()
+    for index, (name, selector) in enumerate(zip(("Speed", "Torque"), names)):
+        frame = canmatrix.Frame(name, arbitration_id=canmatrix.ArbitrationId(index + 1), size=8)
+        frame.add_signal(canmatrix.Signal(selector, start_bit=selector_start, size=2, is_signed=False,
+                                          is_little_endian=is_little_endian, values={1: "speed", 2: "torque"}))
+        frame.add_signal(canmatrix.Signal(name, start_bit=8, size=8, is_signed=False))
+        db.add_frame(frame)
+    out = io.BytesIO()
+    canmatrix.formats.dump({"": db}, out, "arxml")
+    # the first frame gets a multiplexed PDU, the exported PDUs are its alternatives
+    alternatives = "".join("""<DYNAMIC-PART-ALTERNATIVE>
+          <I-PDU-REF DEST="I-SIGNAL-I-PDU">/PDU/PDU_{}</I-PDU-REF>
+          <SELECTOR-FIELD-CODE>{}</SELECTOR-FIELD-CODE>
+        </DYNAMIC-PART-ALTERNATIVE>""".format(*item) for item in (("Speed", 1), ("Torque", 2)))
+    multiplexed_pdu = """<MULTIPLEXED-I-PDU>
+      <SHORT-NAME>Multiplexed</SHORT-NAME>
+      <LENGTH>8</LENGTH>
+      <DYNAMIC-PARTS><DYNAMIC-PART><DYNAMIC-PART-ALTERNATIVES>{}</DYNAMIC-PART-ALTERNATIVES></DYNAMIC-PART></DYNAMIC-PARTS>
+      <SELECTOR-FIELD-BYTE-ORDER>{}</SELECTOR-FIELD-BYTE-ORDER>
+      <SELECTOR-FIELD-LENGTH>2</SELECTOR-FIELD-LENGTH>
+      <SELECTOR-FIELD-START-POSITION>{}</SELECTOR-FIELD-START-POSITION>
+    </MULTIPLEXED-I-PDU>""".format(alternatives, byte_order, start_position)
+    text = out.getvalue().decode().replace("<I-SIGNAL-I-PDU>", multiplexed_pdu + "<I-SIGNAL-I-PDU>", 1).replace(
+        '<PDU-REF DEST="I-SIGNAL-I-PDU">/PDU/PDU_Speed<', '<PDU-REF DEST="MULTIPLEXED-I-PDU">/PDU/Multiplexed<')
+
+    frame = canmatrix.formats.loads_flat(text.encode(), "arxml").frame_by_id(canmatrix.ArbitrationId(1))
+
+    assert sorted(signal.name for signal in frame.signals) == [names[0], "Speed", "Torque"]
+    assert frame.signal_by_name(names[0]).is_multiplexer
+    for selector, name in ((1, "Speed"), (2, "Torque")):
+        data = bytes([selector << 6, 50, 0, 0, 0, 0, 0, 0])
+        decoded = frame.decode(data)
+        assert {key: value.raw_value for key, value in decoded.items()} == {names[0]: selector, name: 50}
+        assert decoded[names[0]].named_value == name.lower()
+        assert frame.encode({names[0]: selector, name: 50}) == data
+
+
 def test_get_signals_from_secured_pdu():
     test_file = "tests/files/arxml/ARXMLSecuredPDUTest.arxml"
     matrix = canmatrix.formats.arxml.load(test_file)
