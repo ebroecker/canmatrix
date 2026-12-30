@@ -920,3 +920,62 @@ def test_load_sample_file_without_errors():
     assert matrix.load_errors == []
     assert matrix.frame_by_name("justString").decode(b"ICUx-03i")["rev"].raw_value \
         == matrix.frame_by_name("justString").signal_by_name("rev").initial_value
+
+
+def test_export_can_fd():
+    matrix = canmatrix.CanMatrix()
+    for name, arbitration_id, extended, is_fd, size in (
+            ("Standard", 0x123, False, False, 8),
+            ("FdStandard", 0x124, False, True, 64),
+            ("FdExtended", 0x1ABCDE, True, True, 12)):
+        frame = canmatrix.Frame(
+            name, arbitration_id=canmatrix.ArbitrationId(arbitration_id, extended=extended), size=size, is_fd=is_fd)
+        signal = canmatrix.Signal(name + "Signal", start_bit=8 * size - 8, size=8)
+        signal.add_values(0, "off")
+        frame.add_signal(signal)
+        matrix.add_frame(frame)
+
+    f = io.BytesIO()
+    canmatrix.formats.sym.dump(matrix, f)
+    lines = f.getvalue().decode("iso-8859-1").splitlines()
+    # version 6 is the first one with CAN FD, it has other keywords for enums and the length
+    assert lines[0].startswith("FormatVersion=6.0 ")
+    assert 'Enum=FdStandardSignal(0="off")' in lines
+    assert [line for line in lines if line.startswith(("Type", "Len", "DLC"))] == [
+        "Type=Standard", "Len=8", "Type=FDStandard", "Len=64", "Type=FDExtended", "Len=12"]
+
+    f.seek(0)
+    loaded = canmatrix.formats.sym.load(f)
+    assert loaded.load_errors == []
+    assert [(frame.name, frame.is_fd, frame.size, bool(frame.arbitration_id.extended)) for frame in loaded.frames] == [
+        ("Standard", False, 8, False), ("FdStandard", True, 64, False), ("FdExtended", True, 12, True)]
+    assert all(frame.signals[0].values == {0: "off"} for frame in loaded.frames)
+
+
+def test_export_multiplexed_can_fd_frame():
+    matrix = canmatrix.CanMatrix()
+    frame = canmatrix.Frame("Frame", arbitration_id=canmatrix.ArbitrationId(0x123), size=12, is_fd=True)
+    frame.add_signal(canmatrix.Signal("Mode", size=8, is_signed=False, multiplex="Multiplexor"))
+    frame.add_signal(canmatrix.Signal("First", start_bit=8, size=8, multiplex=1))
+    frame.add_signal(canmatrix.Signal("Second", start_bit=8, size=16, multiplex=2))
+    matrix.add_frame(frame)
+
+    f = io.BytesIO()
+    canmatrix.formats.sym.dump(matrix, f)
+    f.seek(0)
+    loaded = canmatrix.formats.sym.load(f)
+    assert loaded.load_errors == []
+    assert loaded.frames[0].is_fd
+    assert loaded.frames[0].size == 12
+    assert {signal.name: signal.multiplex for signal in loaded.frames[0].signals if not signal.is_multiplexer} == {
+        "First": 1, "Second": 2}
+
+
+def test_export_without_can_fd_is_version_5():
+    matrix = canmatrix.CanMatrix()
+    matrix.add_frame(canmatrix.Frame("Frame", arbitration_id=canmatrix.ArbitrationId(0x123), size=8))
+    f = io.BytesIO()
+    canmatrix.formats.sym.dump(matrix, f)
+    lines = f.getvalue().decode("iso-8859-1").splitlines()
+    assert lines[0].startswith("FormatVersion=5.0 ")
+    assert "DLC=8" in lines
