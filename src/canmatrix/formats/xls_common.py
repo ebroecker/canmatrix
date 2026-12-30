@@ -21,10 +21,13 @@
 
 import decimal
 import re
+import logging
 import typing
 from builtins import *
 
 from canmatrix._canmatrix import matrix_class
+
+logger = logging.getLogger(__name__)
 
 
 def get_frame_info(db, frame):
@@ -179,6 +182,19 @@ def get_signal(db, frame, sig, motorola_bit_format, byte_base=1):
         else:
             back_array.append("")
     return front_array, back_array
+
+
+def set_initial_value(signal, value):
+    # type: (canmatrix.Signal, typing.Union[str, float, None]) -> None
+    """Read the start value of the "Signal Default" column. An empty cell keeps the default."""
+    text = str(value).strip() if value is not None else ""
+    if not text:
+        return
+    try:
+        # a number of Excel is a float, whose text has the digits that dump() wrote
+        signal.initial_value = signal.float_factory(text)
+    except (ValueError, ArithmeticError):
+        logger.warning("Start value of signal %s is not a number: '%s'", signal.name, text)
 
 
 def split_multiplex_comment(comment):

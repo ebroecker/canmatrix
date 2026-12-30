@@ -472,7 +472,7 @@ def load(file, **options):
             signal_name = get_if_possible(row, 'Signal Name')
             signal_comment = get_if_possible(row, 'Signal Function')
             signal_length = int(get_if_possible(row, 'Signal Length [Bit]', 0))
-            # signal_default = get_if_possible(row, 'Signal Default')
+            signal_default = get_if_possible(row, 'Signal Default')
             # signal_sna = get_if_possible(row, 'Signal Not Available')
             multiplex = None  # type: typing.Union[str, int, None]
             if signal_comment is not None:
@@ -518,6 +518,8 @@ def load(file, **options):
                             startLittle=True
                         )
                                     
+                canmatrix.formats.xls_common.set_initial_value(new_signal, signal_default)
+
                 if signal_name is not None:
                     new_frame.add_signal(new_signal)
                     new_signal.add_comment(signal_comment)

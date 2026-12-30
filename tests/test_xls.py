@@ -126,3 +126,24 @@ def test_excel_partial_range(tmp_path, extension, minimum, offset):
 
     signal = canmatrix.formats.loadp(path)[""].frames[0].signals[0]
     assert (signal.min, signal.max, signal.offset) == (minimum, 200, offset)
+
+
+@pytest.mark.parametrize("extension", ["xls", "xlsx"])
+def test_excel_keeps_start_value(tmp_path, extension):
+    values = [decimal.Decimal(text) for text in ("0", "20", "-40", "0.1", "1234.5678")]
+    db = canmatrix.CanMatrix()
+    frame = canmatrix.Frame("Frame", arbitration_id=0x100, size=8)
+    for position, value in enumerate(values):
+        frame.add_signal(canmatrix.Signal("Signal%d" % position, start_bit=position * 8, size=8, initial_value=value))
+    db.add_frame(frame)
+    path = str(tmp_path / ("out." + extension))
+    canmatrix.formats.dumpp({"": db}, path)
+    db2 = canmatrix.formats.loadp_flat(path)
+    assert [signal.initial_value for signal in db2.frames[0].signals] == values
+
+
+@pytest.mark.parametrize("cell", [None, "", " ", "n/a"])
+def test_start_value_cell_without_number(cell):
+    signal = canmatrix.Signal("Signal", size=8, initial_value=3)
+    canmatrix.formats.xls_common.set_initial_value(signal, cell)
+    assert signal.initial_value == 3
