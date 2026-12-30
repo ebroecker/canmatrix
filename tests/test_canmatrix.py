@@ -271,23 +271,38 @@ def test_canmatrix_rename_frame_by_instance(empty_matrix):
     assert f.name == "F2"
 
 
-def test_canmatrix_del_frame_by_name(empty_matrix):
+def test_canmatrix_remove_frame_by_name(empty_matrix):
     f1 = Frame(name="F1")
     f2 = Frame(name="F2")
     empty_matrix.add_frame(f1)
     empty_matrix.add_frame(f2)
-    empty_matrix.del_frame("F1")
-    empty_matrix.del_frame("bad_one")
+    empty_matrix.remove_frame("F1")
+    empty_matrix.remove_frame("bad_one")  # unknown name: silently ignored
     assert empty_matrix.frames == [f2]
+    assert empty_matrix.frame_by_name("F1") is None
 
 
-def test_canmatrix_del_frame_by_instance(empty_matrix):
+def test_canmatrix_remove_frame_by_instance(empty_matrix):
     f1 = Frame(name="F1")
     f2 = Frame(name="F2")
     empty_matrix.add_frame(f1)
     empty_matrix.add_frame(f2)
-    empty_matrix.del_frame(f1)
+    empty_matrix.remove_frame(f1)
     assert empty_matrix.frames == [f2]
+    assert empty_matrix.frame_by_name("F1") is None
+
+
+def test_canmatrix_del_frame_deprecated(empty_matrix):
+    f1 = Frame(name="F1")
+    f2 = Frame(name="F2")
+    empty_matrix.add_frame(f1)
+    empty_matrix.add_frame(f2)
+    with pytest.warns(DeprecationWarning, match="use remove_frame"):
+        empty_matrix.del_frame("F1")
+    assert empty_matrix.frames == [f2]
+    with pytest.warns(DeprecationWarning, match="use remove_frame"):
+        empty_matrix.del_frame(f2)
+    assert empty_matrix.frames == []
 
 def test_effective_cycle_time():
     frame = Frame()
@@ -370,7 +385,7 @@ def test_canmatrix_get_frame_by_id_standard_and_extended(empty_matrix):
     assert empty_matrix.get_frame_by_id(0x100, extended=False) is None
     assert empty_matrix.get_frame_by_id(0x100) is ext
 
-    empty_matrix.del_frame(ext)
+    empty_matrix.remove_frame(ext)
     assert empty_matrix.get_frame_by_id(0x100) is None
     assert empty_matrix.get_frame_by_id(0x100, extended=True) is None
 
@@ -409,7 +424,7 @@ def test_canmatrix_get_frame_by_name_sync_and_missing(empty_matrix):
     assert empty_matrix.get_frame_by_name("Produced") is f2
     assert empty_matrix.get_frame_by_name("Proamed") is None
 
-    empty_matrix.del_frame("Produced")
+    empty_matrix.remove_frame("Produced")
     assert empty_matrix.get_frame_by_name("Produced") is None
     assert empty_matrix.get_frame_by_id(2) is None
 

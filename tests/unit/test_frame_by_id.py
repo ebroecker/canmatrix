@@ -1,3 +1,5 @@
+import pytest
+
 import canmatrix
 from canmatrix import ArbitrationId, Frame, Signal
 # tests generated/assisted by AI (mistral-ai)
@@ -100,7 +102,8 @@ def test_cached_lookup_invalidation_on_remove():
 def test_cached_lookup_invalidation_on_del_frame():
     db = _matrix_with_frames()
     assert db.get_frame_by_arbitration_id(ArbitrationId(5)) is not None
-    db.del_frame("frame5")
+    with pytest.warns(DeprecationWarning, match="use remove_frame"):
+        db.del_frame("frame5")
     assert db.get_frame_by_arbitration_id(ArbitrationId(5)) is None
 
 

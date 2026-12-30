@@ -303,8 +303,9 @@ class CanMatrix(object):
         ArbitrationId is not hashable, so the cache is keyed by the derived
         tuple (id, extended). Cache misses fall back to a linear search and
         populate the cache. The cache is invalidated by add_frame,
-        remove_frame, del_frame and merge; use frame_by_id if you need a
-        guaranteed fresh lookup after manipulating self.frames directly.
+        remove_frame (del_frame delegates to it) and merge; use frame_by_id
+        if you need a guaranteed fresh lookup after manipulating self.frames
+        directly.
 
         :param ArbitrationId arbitration_id: Frame id as canmatrix.ArbitrationId
         :rtype: Frame or None
@@ -467,13 +468,15 @@ class CanMatrix(object):
 
         return self.frames[len(self.frames) - 1]
 
-    def remove_frame(self, frame):  # type: (Frame) -> None
-        """Remove the Frame from Matrix.
+    def remove_frame(self, frame_or_name):  # type: (typing.Union[Frame, str]) -> None
+        """Remove the given frame (or frame by name) from the matrix.
 
-        :param Frame frame: frame to remove from CAN Matrix
+        :param Frame or str frame_or_name: Frame instance or frame name
         """
-        self.frames.remove(frame)
-        self._remove_frame_from_caches(frame)
+        frame = frame_or_name if isinstance(frame_or_name, Frame.Frame) else self.frame_by_name(frame_or_name)
+        if frame:
+            self.frames.remove(frame)
+            self._remove_frame_from_caches(frame)
 
     def add_signal(self, signal):  # type: (Signal) -> Signal
         """
@@ -486,9 +489,9 @@ class CanMatrix(object):
         return self.signals[len(self.signals) - 1]
 
     def remove_signal(self, signal):  # type: (Signal) -> None
-        """Remove the Frame from Matrix.
+        """Remove the Signal from Matrix.
 
-        :param Signal signal: frame to remove from CAN Matrix
+        :param Signal signal: signal to remove from CAN Matrix
         """
         self.signals.remove(signal)
 
@@ -623,13 +626,12 @@ class CanMatrix(object):
                 self.frames_dict_name[frame.name] = frame
 
     def del_frame(self, frame_or_name):  # type: (typing.Union[Frame, str]) -> None
-        """Delete Frame from Matrix.
+        """Deprecated: use remove_frame(). Will be removed in the next major release.
 
-        :param Frame or str frame_or_name: Frame or name to delete"""
-        frame = frame_or_name if isinstance(frame_or_name, Frame.Frame) else self.frame_by_name(frame_or_name)
-        if frame:
-            self.frames.remove(frame)
-            self._remove_frame_from_caches(frame)
+        :param Frame or str frame_or_name: Frame instance or frame name"""
+        warnings.warn("del_frame() is deprecated, use remove_frame()",
+                      DeprecationWarning, stacklevel=2)
+        return self.remove_frame(frame_or_name)
 
     def rename_signal(self, signal_or_name, new_name):  # type: (typing.Union[Signal, str], str) -> None
         """Rename Signal.

@@ -17,13 +17,16 @@
 - `Frame.is_complex_multiplexed` is retained for compatibility but no longer selects the codec implementation or causes complex frames to be skipped.
 - Formats that cannot preserve advanced multiplexing raise `UnsupportedMultiplexError` instead of silently dropping frames or relationships.
 - Signal renaming updates every multiplexer parent reference.
+- `CanMatrix.remove_frame()` now accepts a frame instance or a frame name and is the canonical frame-removal API; internal call sites were switched over.
 
 ### Fixed
 
 - ARXML export writes a `DATA-CONSTR` for a signal whose limits narrow its raw range, so a round trip no longer widens that range back to the full bit range.
+- Docstring of `CanMatrix.remove_signal()` incorrectly referred to frames (copy-paste error).
 
 ### Compatibility notes
 
+- `CanMatrix.del_frame()` is deprecated (emits `DeprecationWarning`) and delegates to `remove_frame()`; it will be removed in the next major release.
 - Existing simple-multiplex encode/decode behavior and named selector values remain supported.
 - `EncodingComplexMultiplexed` remains importable for compatibility, but complex frames no longer raise it merely because they are complex multiplexed.
 - `muxer_for_signal` is meaningful as a legacy view only for single-parent signals; multi-parent signals use `multiplexer_conditions`.
