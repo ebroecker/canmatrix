@@ -309,12 +309,11 @@ def dump(in_db, f, **options):
 
         numbered_names = collections.OrderedDict()  # type: ignore
 
-        if frame.cycle_time != 0:
-            frame.add_attribute("GenMsgCycleTime", frame.cycle_time)
+        if frame is not free_signals_dummy_frame:
+            canmatrix.utils.set_cycle_time_attribute(frame, "GenMsgCycleTime", db)
 
         for signal in frame.signals:
-            if signal.cycle_time != 0:
-                signal.add_attribute("GenSigCycleTime", signal.cycle_time)
+            canmatrix.utils.set_cycle_time_attribute(signal, "GenSigCycleTime", db)
             if "GenSigStartValue" in db.signal_defines:
                 if signal.phys2raw(None) != 0:
                     if db.signal_defines["GenSigStartValue"].defaultValue is None:
@@ -1163,9 +1162,9 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                         signal.attributes[define] = unescape_quotes(signal.attributes[define][1:-1])
     # read the cycle times after the quotes of STRING attributes are removed
     for frame in db.frames:
-        frame.cycle_time = int(float(frame.attributes.get("GenMsgCycleTime", 0)))
+        frame.cycle_time = canmatrix.utils.decode_cycle_time(frame.attribute("GenMsgCycleTime", db=db))
         for signal in frame.signals:
-            signal.cycle_time = int(signal.attributes.get("GenSigCycleTime", 0))
+            signal.cycle_time = canmatrix.utils.decode_cycle_time(signal.attribute("GenSigCycleTime", db=db))
 
     db.enum_attribs_to_values()
     for frame in db.frames:
