@@ -187,6 +187,21 @@ def test_kcd_auto_message_length():
     assert [(frame.name, frame.size) for frame in matrix.frames] == [("Auto", 3), ("AutoBig", 2), ("Default", 1)]
 
 
+def test_kcd_value_names_keep_double_quotes():
+    matrix = CanMatrix()
+    frame = canmatrix.Frame("Command", arbitration_id=canmatrix.ArbitrationId(1), size=1)
+    signal = canmatrix.Signal("State", start_bit=0, size=8)
+    signal.add_values(1, 'switch to "Operational"')
+    signal.add_values(2, "Stop")
+    frame.add_signal(signal)
+    matrix.add_frame(frame)
+    output = io.BytesIO()
+    canmatrix.formats.dump({"Bench": matrix}, output, "kcd")
+
+    matrix = canmatrix.formats.loads_flat(output.getvalue(), "kcd")
+    assert matrix.frames[0].signal_by_name("State").values == {1: 'switch to "Operational"', 2: "Stop"}
+
+
 def test_dump_matrix():
     matrix = CanMatrix()
 
