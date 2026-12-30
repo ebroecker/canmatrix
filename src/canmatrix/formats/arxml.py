@@ -2104,6 +2104,15 @@ def _finish_multiplex_import(frame):
         frame.validate_multiplexing()
 
 
+def _maps_field(signal, field):
+    # type: (Signal, Signal) -> bool
+    """Check if a signal has the bits of a field. The byte order makes no difference inside of one byte."""
+    first_bit = field.get_startbit(bit_numbering=1, start_little=True)
+    return (signal.size == field.size
+            and signal.get_startbit(bit_numbering=1, start_little=True) == first_bit
+            and (signal.is_little_endian == field.is_little_endian or first_bit % 8 + field.size <= 8))
+
+
 def _import_multiplexed_ipdu(pdu, target_frame, multiplex_translation, ea, float_factory,
                              generated_update_bits_init_to_1, bit_offset=0,
                              inherited_parent=None, inherited_value=None):
@@ -2143,28 +2152,8 @@ def _import_multiplexed_ipdu(pdu, target_frame, multiplex_translation, ea, float
             generated_update_bits_init_to_1=generated_update_bits_init_to_1))
         multiplex_translation[ea.get_element_name(ipdu)] = ea.get_element_name(pdu)
 
-    multiplexor = next(
-        (signal for signal in static_signals
-         if signal.start_bit == generic_multiplexor.start_bit
-         and signal.size == generic_multiplexor.size
-         and signal.is_little_endian == is_little_endian),
-        None)
-    if multiplexor is None:
-        multiplexor = generic_multiplexor
-        base_name = multiplexor.name
-        suffix = 2
-        while target_frame.signal_by_name(multiplexor.name) is not None:
-            multiplexor.name = "{}_{}".format(base_name, suffix)
-            suffix += 1
-        target_frame.add_signal(multiplexor)
-    else:
-        # Reuse the mapped signal to preserve its name, scaling and other properties.
-        multiplexor.multiplex = multiplexor.multiplex_setter("Multiplexor")
-
-    _import_multiplex_conditions(static_signals, inherited_parent, inherited_value, selector=multiplexor)
-    if inherited_parent is not None:
-        multiplexor.add_multiplexer_condition(inherited_parent, [[inherited_value, inherited_value]])
-
+    selector_index = len(target_frame.signals)
+    alternatives = []
     for alternative in ea.findall("DYNAMIC-PART-ALTERNATIVE", pdu):
         selector_id = ea.get_child(alternative, "SELECTOR-FIELD-CODE")
         ipdu = ea.follow_ref(alternative, "I-PDU-REF")
@@ -2172,19 +2161,49 @@ def _import_multiplexed_ipdu(pdu, target_frame, multiplex_translation, ea, float
             raise UnsupportedMultiplexError(
                 "Dynamic alternative in PDU {} of frame {} has no selector code or PDU reference".format(
                     ea.get_element_name(pdu), target_frame.name))
-        value = int(selector_id.text, 0)
         multiplex_translation[ea.get_element_name(ipdu)] = ea.get_element_name(pdu)
+        signals = []
+        if "MULTIPLEXED-I-PDU" not in ipdu.tag:
+            pdu_sig_mapping = _get_multiplex_pdu_mappings(ipdu, ea)
+            signals = get_signals(
+                pdu_sig_mapping, target_frame, ea, None, float_factory, bit_offset=bit_offset,
+                generated_update_bits_init_to_1=generated_update_bits_init_to_1)
+        alternatives.append((int(selector_id.text, 0), ipdu, signals))
+
+    # The selector can be mapped in the static part or, once for each alternative, in the dynamic part.
+    selectors = [
+        signal
+        for signals in [static_signals] + [signals for _, _, signals in alternatives]
+        for signal in signals
+        if _maps_field(signal, generic_multiplexor)]
+    if not selectors:
+        multiplexor = generic_multiplexor
+        base_name = multiplexor.name
+        suffix = 2
+        while target_frame.signal_by_name(multiplexor.name) is not None:
+            multiplexor.name = "{}_{}".format(base_name, suffix)
+            suffix += 1
+        target_frame.signals.insert(selector_index, multiplexor)
+    else:
+        # Reuse the mapped signal to preserve its name, scaling and other properties.
+        multiplexor = selectors[0]
+        multiplexor.multiplex = multiplexor.multiplex_setter("Multiplexor")
+        target_frame.signals = [
+            signal for signal in target_frame.signals
+            if signal is multiplexor or not any(signal is selector for selector in selectors)]
+
+    _import_multiplex_conditions(static_signals, inherited_parent, inherited_value, selector=multiplexor)
+    if inherited_parent is not None:
+        multiplexor.add_multiplexer_condition(inherited_parent, [[inherited_value, inherited_value]])
+
+    for value, ipdu, signals in alternatives:
         if "MULTIPLEXED-I-PDU" in ipdu.tag:
             _import_multiplexed_ipdu(
                 ipdu, target_frame, multiplex_translation, ea, float_factory,
                 generated_update_bits_init_to_1, bit_offset=bit_offset,
                 inherited_parent=multiplexor.name, inherited_value=value)
         else:
-            pdu_sig_mapping = _get_multiplex_pdu_mappings(ipdu, ea)
-            imported = get_signals(
-                pdu_sig_mapping, target_frame, ea, None, float_factory, bit_offset=bit_offset,
-                generated_update_bits_init_to_1=generated_update_bits_init_to_1)
-            _import_multiplex_conditions(imported, multiplexor.name, value)
+            _import_multiplex_conditions(signals, multiplexor.name, value, selector=multiplexor)
     return multiplexor
 
 
