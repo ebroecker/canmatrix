@@ -341,6 +341,11 @@ def compare_frame(f1, f2, ignore=None):
             CompareResult(
                 "changed", "FRAME", f1, [
                     "fd-Flag: %d" % f1.is_fd, "fd-Flag: %d" % f2.is_fd]))
+    if f1.cycle_time != f2.cycle_time:
+        result.add_child(
+            CompareResult(
+                "changed", "cycle time", f1, [
+                    f1.cycle_time, f2.cycle_time]))
     if "comment" not in ignore:
         if f2.comment is None:
             f2.add_comment("")
@@ -383,6 +388,18 @@ def compare_frame(f1, f2, ignore=None):
         if f1.signal_group_by_name(sg2.name) is None:
             result.add_child(CompareResult("added", "Signalgroup", sg2))
     return result
+
+
+def _format_multiplexer_conditions(signal):
+    # type: (Signal) -> str
+    """Describe the values of the multiplexors that activate the signal, like "Mode 1, 3-5"."""
+    conditions = []
+    for condition in signal.get_multiplexer_conditions():
+        ranges = [
+            str(minimum) if minimum == maximum else "{}-{}".format(minimum, maximum)
+            for minimum, maximum in sorted(condition.value_ranges)]
+        conditions.append("{} {}".format(condition.parent, ", ".join(ranges)))
+    return " and ".join(sorted(conditions))
 
 
 def compare_signal(s1, s2, ignore=None):
@@ -447,6 +464,19 @@ def compare_signal(s1, s2, ignore=None):
     if s1.multiplex != s2.multiplex:
         result.add_child(CompareResult("changed", "multiplex", s1, [
             str(s1.multiplex), str(s2.multiplex)]))
+    # not every format stores the name of the multiplexor, so only compare if both signals have it
+    conditions1 = _format_multiplexer_conditions(s1)
+    conditions2 = _format_multiplexer_conditions(s2)
+    if conditions1 and conditions2 and conditions1 != conditions2:
+        result.add_child(
+            CompareResult(
+                "changed", "multiplexer condition", s1, [
+                    conditions1, conditions2]))
+    if s1.cycle_time != s2.cycle_time:
+        result.add_child(
+            CompareResult(
+                "changed", "cycle time", s1, [
+                    s1.cycle_time, s2.cycle_time]))
     if s1.unit != s2.unit:
         result.add_child(
             CompareResult(
