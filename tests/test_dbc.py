@@ -1057,3 +1057,42 @@ def test_free_signals_frame_keeps_its_id():
         "BO_ 3221225472 VECTOR__INDEPENDENT_SIG_MSG: 0 Vector__XXX"]
     assert [line.split()[1] for line in lines if line.startswith(" SG_ ")] == ["loaded", "added"]
     assert 'CM_ SG_ 3221225472 loaded "a comment";' in lines
+
+
+def test_string_cycle_times_are_read_without_quotes():
+    dbc = io.BytesIO(textwrap.dedent(u'''\
+    BO_ 1 testFrame1: 1 TEST_ECU
+     SG_ someSignal : 0|8@1+ (1,0) [0|255] "" CCL_TEST
+
+    BA_DEF_ BO_ "GenMsgCycleTime" STRING ;
+    BA_DEF_ SG_ "GenSigCycleTime" STRING ;
+    BA_ "GenMsgCycleTime" BO_ 1 "100";
+    BA_ "GenSigCycleTime" SG_ 1 someSignal "50";
+    ''').encode('utf-8'))
+    matrix = canmatrix.formats.dbc.load(dbc)
+
+    assert matrix.frames[0].cycle_time == 100
+    assert matrix.frames[0].signals[0].cycle_time == 50
+
+
+def test_cycle_time_survives_json_round_trip():
+    dbc = io.BytesIO(textwrap.dedent(u'''\
+    BO_ 1 testFrame1: 1 TEST_ECU
+     SG_ someSignal : 0|8@1+ (1,0) [0|255] "" CCL_TEST
+
+    BA_DEF_ BO_ "GenMsgCycleTime" INT 0 65535;
+    BA_ "GenMsgCycleTime" BO_ 1 100;
+    ''').encode('utf-8'))
+    matrix = canmatrix.formats.dbc.load(dbc)
+
+    json_file = io.BytesIO()
+    canmatrix.formats.dump(matrix, json_file, "json", additionalFrameAttributes="GenMsgCycleTime")
+    json_file.seek(0)
+    from_json = canmatrix.formats.load_flat(json_file, "json")
+
+    outdbc = io.BytesIO()
+    canmatrix.formats.dump(from_json, outdbc, "dbc")
+    outdbc.seek(0)
+    reloaded = canmatrix.formats.dbc.load(outdbc)
+
+    assert reloaded.frames[0].cycle_time == 100
