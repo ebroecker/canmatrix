@@ -384,6 +384,20 @@ def _declared_limits(signal):
     return None
 
 
+def _raw_start_value(signal):
+    # type: (canmatrix.Signal) -> typing.Optional[canmatrix.types.RawValue]
+    """Get the raw start value of a signal, or None if it does not fit into the signal."""
+    # phys2raw() warns about values outside of the limits, but "not available" often is such a value
+    factory = signal.float_factory
+    raw_value = (factory(signal.initial_value) - factory(signal.offset)) / factory(signal.factor)
+    if not signal.is_float:
+        raw_value = int(round(raw_value))
+        lowest, highest = signal.calculate_raw_range()
+        if not lowest <= raw_value <= highest:
+            return None
+    return raw_value
+
+
 def create_sub_element(parent, element_name, text=None, dest=None):
     # type: (_Element, str, typing.Optional[str], typing.Optional[str]) -> _Element
     sn = lxml.etree.SubElement(parent, element_name)
@@ -1113,6 +1127,11 @@ def dump(dbs, f, **options):
                 signal_ele = create_sub_element(elements, 'I-SIGNAL')
                 create_sub_element(signal_ele, 'SHORT-NAME', signal.name)
                 if ar_version[0] == "4":
+                    start_value = _raw_start_value(signal)
+                    if start_value is not None:
+                        init_value = create_sub_element(signal_ele, 'INIT-VALUE')
+                        value_specification = create_sub_element(init_value, 'NUMERICAL-VALUE-SPECIFICATION')
+                        create_sub_element(value_specification, 'VALUE', str(start_value))
                     create_sub_element(signal_ele, 'LENGTH', str(signal.size))
 
                     network_represent_props = create_sub_element(
@@ -1150,6 +1169,14 @@ def dump(dbs, f, **options):
                                                  dest='SYSTEM-SIGNAL-GROUP')
 
     #
+    # AR-PACKAGE Constants: start values of the signals in AUTOSAR 3
+    #
+    if ar_version[0] == "3":
+        constants_package = create_sub_element(top_level_packages, 'AR-PACKAGE')
+        create_sub_element(constants_package, 'SHORT-NAME', 'Constants')
+        create_sub_element(constants_package, 'ELEMENTS')
+
+    #
     # AR-PACKAGE Signal
     #
     ar_package = create_sub_element(top_level_packages, 'AR-PACKAGE')
@@ -1176,12 +1203,22 @@ def dump(dbs, f, **options):
                                                        text="/DataType/{}".format(signal_paths[id(signal)]))
                     if signal.is_float:
                         data_type_ref.set('DEST', 'REAL-TYPE')
+                        literal_type = 'REAL-LITERAL'
                     else:
                         data_type_ref.set('DEST', 'INTEGER-TYPE')
+                        literal_type = 'INTEGER-LITERAL'
+                    start_value = _raw_start_value(signal)
+                    if start_value is not None:
+                        create_sub_element(signal_ele, 'INIT-VALUE-REF', dest=literal_type,
+                                           text="/Constants/{}/{}".format(signal_paths[id(signal)], signal.name))
+                        constant = create_sub_element(
+                            get_elements_for_path(constants_package, signal_paths[id(signal)]), 'CONSTANT-SPECIFICATION')
+                        create_sub_element(constant, 'SHORT-NAME', signal.name)
+                        literal = create_sub_element(create_sub_element(constant, 'VALUE'), literal_type)
+                        create_sub_element(literal, 'SHORT-NAME', signal.name)
+                        create_sub_element(literal, 'TYPE-TREF', data_type_ref.text, dest=data_type_ref.get('DEST'))
+                        create_sub_element(literal, 'VALUE', str(start_value))
                     create_sub_element(signal_ele, 'LENGTH', str(signal.size))
-                    # init_value_ref = create_sub_element(signal_ele, 'INIT-VALUE-REF')
-                    # init_value_ref.set('DEST', 'INTEGER-LITERAL')
-                    # init_value_ref.text = "/CONSTANTS/{}".format(signal.name)
                 elif _declared_limits(signal) is not None:
                     create_sub_element(signal_ele, 'DATA-CONSTR-REF', dest='DATA-CONSTR',
                                        text="/DataType/DataConstr/{}".format(signal_paths[id(signal)]))
