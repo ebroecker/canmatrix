@@ -1188,6 +1188,13 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
             signal.cycle_time = int(signal.attributes.get("GenSigCycleTime", 0))
 
     db.enum_attribs_to_values()
+    frame_format_define = db.frame_defines.get("VFrameFormat")
+    if frame_format_define is not None and frame_format_define.type in ("INT", "HEX"):
+        if any(_get_frame_format(frame, db) for frame in db.frames):
+            logger.warning(
+                "VFrameFormat is defined as %s, not as ENUM. Interpreting the numbers in the standard ENUM order (%s)",
+                frame_format_define.type,
+                ", ".join("{}={}".format(number, name) for number, name in FRAME_FORMATS.items()))
     for frame in db.frames:
         frame.multiplex_signals()
         roots = [
