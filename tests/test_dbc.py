@@ -1299,3 +1299,21 @@ def test_cycle_time_survives_json_round_trip():
     reloaded = canmatrix.formats.dbc.load(outdbc)
 
     assert reloaded.frames[0].cycle_time == 100
+
+
+@pytest.mark.parametrize("bad_frame_line", [
+    "BO_ 257 NoTransmitter: 2",
+    "BO_ 274923520 IdTooLong: 2 ECU1",
+])
+def test_signals_of_an_unreadable_frame_are_not_added_to_the_previous_frame(bad_frame_line):
+    dbc = io.BytesIO(textwrap.dedent(u'''\
+    BO_ 256 Good: 2 ECU1
+     SG_ GoodSig : 0|8@1+ (1,0) [0|255] "" Vector__XXX
+
+    {}
+     SG_ OtherSig : 0|16@1+ (1,0) [0|65535] "" Vector__XXX
+    ''').format(bad_frame_line).encode('utf-8'))
+    matrix = canmatrix.formats.dbc.load(dbc)
+
+    assert [frame.name for frame in matrix.frames] == ["Good"]
+    assert [signal.name for signal in matrix.frames[0].signals] == ["GoodSig"]
