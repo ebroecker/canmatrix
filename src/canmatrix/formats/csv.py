@@ -272,7 +272,7 @@ def dump(db, file_object, delimiter=',', **options):
     # loop over frames ends here
 
     import io
-    temp = io.TextIOWrapper(file_object, encoding='UTF-8')
+    temp = io.TextIOWrapper(file_object, encoding='UTF-8', newline='')
 
     try:
         writer = csv.writer(temp, delimiter=delimiter)
