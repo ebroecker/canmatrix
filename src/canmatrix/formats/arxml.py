@@ -2685,7 +2685,13 @@ def get_frame(frame_triggering, ea, multiplex_translation, float_factory, header
                 mapped_pdu = ea.follow_ref(mapping, "PDU-REF")
                 start_position = ea.get_child(mapping, "START-POSITION")
                 if mapped_pdu is not None:
-                    mapped_pdus.append((mapped_pdu, int(start_position.text, 0) if start_position is not None else 0))
+                    bit_offset = int(start_position.text, 0) if start_position is not None else 0
+                    byte_order = ea.get_child(mapping, "PACKING-BYTE-ORDER")
+                    if byte_order is not None and not ar_byteorder_is_little(byte_order.text):
+                        # A PDU is byte aligned. With the most significant byte first, the position
+                        # is bit 7 of its first byte (7, 15, 23, ...) and not bit 0 (0, 8, 16, ...).
+                        bit_offset -= bit_offset % 8
+                    mapped_pdus.append((mapped_pdu, bit_offset))
         if not mapped_pdus:
             mapped_pdus = [(pdu, 0)]
         has_multiplexed_pdu = False
