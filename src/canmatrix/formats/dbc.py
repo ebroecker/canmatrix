@@ -1109,7 +1109,6 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
             ecu.del_attribute("SystemNodeLongSymbol")
     replace_ecu_names(db, long_ecu_names)
     for frame in db.frames:
-        frame.cycle_time = int(float(frame.attributes.get("GenMsgCycleTime", 0)))
         if frame.attributes.get("SystemMessageLongSymbol", None) is not None:
             frame.name = frame.attributes.get("SystemMessageLongSymbol")[1:-1]
             frame.del_attribute("SystemMessageLongSymbol")
@@ -1130,7 +1129,6 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 default_value = signal.phys2raw(None)
             gen_sig_start_value = float_factory(signal.attributes.get("GenSigStartValue", default_value))
             signal.initial_value = (gen_sig_start_value * signal.factor) + signal.offset
-            signal.cycle_time = int(signal.attributes.get("GenSigCycleTime", 0))
             if signal.attribute("SystemSignalLongSymbol") is not None:
                 old_name = signal.name
                 signal.short_name = signal.name
@@ -1163,6 +1161,11 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 for signal in frame.signals:
                     if define in signal.attributes:
                         signal.attributes[define] = unescape_quotes(signal.attributes[define][1:-1])
+    # read the cycle times after the quotes of STRING attributes are removed
+    for frame in db.frames:
+        frame.cycle_time = int(float(frame.attributes.get("GenMsgCycleTime", 0)))
+        for signal in frame.signals:
+            signal.cycle_time = int(signal.attributes.get("GenSigCycleTime", 0))
 
     db.enum_attribs_to_values()
     for frame in db.frames:
