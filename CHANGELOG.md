@@ -18,6 +18,7 @@
 - Formats that cannot preserve advanced multiplexing raise `UnsupportedMultiplexError` instead of silently dropping frames or relationships.
 - Signal renaming updates every multiplexer parent reference.
 - `CanMatrix.remove_frame()` now accepts a frame instance or a frame name and is the canonical frame-removal API; internal call sites were switched over.
+- `Signal` attrs converters for `factor`, `initial_value`, `min` and `max` are now named module-level functions instead of lambdas, so mypy can process them (#315). Behavior is unchanged.
 
 ### Fixed
 
