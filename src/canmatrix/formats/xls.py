@@ -517,6 +517,8 @@ def load(file, **options):
                             bitNumbering=1,
                             startLittle=True)
 
+                canmatrix.formats.xls_common.set_initial_value(new_signal, signal_default)
+
                 for additional_index in additional_inputs:  # todo explain this possibly dangerous code with eval
                     if "signal" in additional_inputs[additional_index]:
                         read_additional_signal_attributes(new_signal, additional_inputs[additional_index], sh.cell(row_num, additional_index).value)
