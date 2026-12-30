@@ -915,14 +915,17 @@ class Frame(object):
                 if pdu is None:
                     return_dict['pdus'].append(None)
                 else:
+                    # a PDU can be sent shorter than it is defined, it has no values for the signals behind its end
+                    received_bits = max(0, min(decode_size_bits, size - offset))
+                    received_signals = [s for s in pdu.signals if s.start_bit + s.size <= received_bits]
                     unpacked = self.bitstring_to_signal_list(
-                        pdu.signals,
-                        big[offset:offset + decode_size_bits],
-                        little[size - offset - decode_size_bits:size - offset],
-                        decode_size_bits
+                        received_signals,
+                        big[offset:offset + received_bits],
+                        little[size - offset - received_bits:size - offset],
+                        received_bits
                     )
                     pdu_dict = dict()
-                    for s, v in zip(pdu.signals, unpacked):
+                    for s, v in zip(received_signals, unpacked):
                         pdu_dict[s.name] = DecodedSignal(v, s)
                     return_dict["pdus"].append({pdu.name: pdu_dict})
                 if len(header_signals) > 0:
