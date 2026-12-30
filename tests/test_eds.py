@@ -9,8 +9,8 @@ import canmatrix.formats
 pytest.importorskip("canopen")
 
 
-def load_objects(*objects, **extra_keys):
-    """Load an EDS file with (index, name, data type, size) variables, which are all mapped to one transmit PDO.
+def create_eds(*objects, **extra_keys):
+    """Create an EDS file with (index, name, data type, size) variables, which are all mapped to one transmit PDO.
 
     :param extra_keys: more keys for each variable, like LowLimit
     """
@@ -68,7 +68,15 @@ def load_objects(*objects, **extra_keys):
             AccessType=ro
             PDOMapping=1""").format(i, i, index, size, index, name, data_type))
         lines += ["{}={}".format(key, value) for key, value in extra_keys.items()]
-    return canmatrix.formats.loads_flat("\n".join(lines).encode("ascii"), import_type="eds")
+    return "\n".join(lines)
+
+
+def load_eds(eds):
+    return canmatrix.formats.loads_flat(eds.encode("ascii"), import_type="eds")
+
+
+def load_objects(*objects, **extra_keys):
+    return load_eds(create_eds(*objects, **extra_keys))
 
 
 @pytest.mark.parametrize("data_type, size, is_signed, is_float", (
@@ -143,3 +151,24 @@ def test_missing_limits_follow_the_factor():
     matrix = load_objects((0x2000, "Voltage", 0x06, 16), Factor=0.5)
     signal = matrix.frame_by_name("TPDO_1").signal_by_name("Voltage")
     assert (signal.min, signal.max) == (0, 32767.5)
+
+
+@pytest.mark.parametrize("cob_id, arbitration_id, extended", (
+    ("0x181", 0x181, False),
+    ("0x40000181", 0x181, False),  # no RTR allowed
+    ("0x38ABCDEF", 0x18ABCDEF, True),
+    ("0x20000181", 0x181, True),
+))
+def test_cob_id(cob_id, arbitration_id, extended):
+    eds = create_eds((0x2000, "Value", 0x05, 8)).replace("DefaultValue=0x181", "DefaultValue=" + cob_id)
+    frame = load_eds(eds).frame_by_name("TPDO_1")
+    assert (frame.arbitration_id.id, frame.arbitration_id.extended) == (arbitration_id, extended)
+
+
+def test_mapped_object_that_is_not_in_the_dictionary():
+    """The object keeps its place in the frame, also when it is the last one."""
+    eds = create_eds((0x2000, "First", 0x05, 8), (0x2001, "Second", 0x06, 16), (0x2002, "Third", 0x07, 32))
+    for missing, names in (("2001", ["First", "Third"]), ("2002", ["First", "Second"])):
+        frame = load_eds(eds.replace("DefaultValue=0x" + missing, "DefaultValue=0x2FFF")).frame_by_name("TPDO_1")
+        assert [signal.name for signal in frame.signals] == names
+        assert frame.size == 7
