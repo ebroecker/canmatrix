@@ -186,6 +186,79 @@ def test_parse_multi_line_comment():
     assert matrix.frames[0].signals[0].comment == 'Debug request message from the ECU to the BMS.\n** ignore for now, more definition to be provided in Rev 14 regarding which messages to change if we have this debug flag implemented. '
 
 
+@pytest.mark.parametrize("line_end", [b"\n", b"\r\n"])
+@pytest.mark.parametrize("comment", [
+    'Calibration  \n\t0 = -40 degrees',
+    'state of the switch\n\n  0: off\n  1: on\n',
+    '0 = "Off"; default\n1 = "On"',
+    '0 = "Off";\nsee C:\\signals\\',
+    'state of the switch:\n0 = "Off";\n1 = "On";',
+    'see C:\\signals\\',
+    'see\nC:\\signals\\',
+])
+def test_multi_line_comment_is_unchanged_after_export_and_import(comment, line_end):
+    db = canmatrix.CanMatrix()
+    db.add_ecu(canmatrix.Ecu("someEcu", comment=comment))
+    frame = canmatrix.Frame("someFrame", arbitration_id=1, size=1, transmitters=["someEcu"], comment=comment)
+    frame.add_signal(canmatrix.Signal("someSignal", size=2, comment=comment))
+    frame.add_signal(canmatrix.Signal("otherSignal", start_bit=2, size=2, comment="other comment"))
+    db.add_frame(frame)
+    exported = io.BytesIO()
+    canmatrix.formats.dump(db, exported, "dbc")
+
+    matrix = canmatrix.formats.dbc.load(io.BytesIO(exported.getvalue().replace(b"\n", line_end)))
+
+    assert matrix.ecu_by_name("someEcu").comment == comment
+    assert matrix.frames[0].comment == comment
+    assert matrix.frames[0].signal_by_name("someSignal").comment == comment
+    assert matrix.frames[0].signal_by_name("otherSignal").comment == "other comment"
+
+
+@pytest.mark.parametrize("comment_end", [b'\\";', b'\\"; // drive', b'\n\\";'])
+@pytest.mark.parametrize("keyword", [b"BA_DEF_\tBO_ ", b"BA_DEF_ BO_ ", b"BA_DEF_BO_ "])
+def test_comment_that_ends_with_backslash_keeps_next_statements(comment_end, keyword):
+    dbc = io.BytesIO(
+        b'BO_ 1 first: 1 someEcu\n\nBO_ 2 second: 1 someEcu\n\n'
+        b'CM_ BO_ 1 "C:\\signals' + comment_end + b'\n'
+        + keyword + b'"Color" STRING ;\n'
+        b'CM_ BO_ 2 "second comment";\n')
+
+    matrix = canmatrix.formats.dbc.load(dbc)
+
+    expected = "C:\\signals" + ("\n" if comment_end.startswith(b"\n") else "") + "\\"
+    assert matrix.frame_by_name("first").comment == expected
+    assert "Color" in matrix.frame_defines
+    assert matrix.frame_by_name("second").comment == "second comment"
+
+
+@pytest.mark.parametrize("space", [b"\xa0", b"\x85", b"\t", b" \xa0\t"])
+@pytest.mark.parametrize("comment", [b'start\nend', b'0 = \\"Off\\";\nend', b'see\nC:\\signals\\'])
+def test_whitespace_after_comment_keeps_next_statements(comment, space):
+    dbc = io.BytesIO(
+        b'BO_ 1 first: 1 someEcu\n\nBO_ 2 second: 1 someEcu\n\n'
+        b'CM_ BO_ 1 "' + comment + b'";' + space + b'\n'
+        b'BA_DEF_ BO_ "Color" STRING ;\n'
+        b'CM_ BO_ 2 "second comment";\n')
+
+    matrix = canmatrix.formats.dbc.load(dbc)
+
+    assert matrix.frame_by_name("first").comment == comment.decode("ascii").replace('\\"', '"')
+    assert "Color" in matrix.frame_defines
+    assert matrix.frame_by_name("second").comment == "second comment"
+
+
+def test_comment_is_cut_if_its_end_is_not_found():
+    dbc = io.BytesIO(
+        b'BO_ 1 first: 1 someEcu\n\n'
+        b'CM_ BO_ 1 "0 = \\"Off\\";\n' + b'some text\n' * 500 +
+        b'BA_DEF_ BO_ "Color" STRING ;\n')
+
+    matrix = canmatrix.formats.dbc.load(dbc)
+
+    assert "some text" not in matrix.frame_by_name("first").comment
+    assert "Color" in matrix.frame_defines
+
+
 def test_long_frame_name_imports():
     long_frame_name = u'A_VERY_LONG_FRAME_NAME_WHICH_SHOULD_BE_SPLIT_SOMEHOW'
     assert len(long_frame_name) > 32

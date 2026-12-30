@@ -652,7 +652,15 @@ def dump(in_db, f, **options):
 
 
 class _FollowUps(object):
-    NOTHING, SIGNAL_COMMENT, FRAME_COMMENT, BOARD_UNIT_COMMENT, GLOBAL_COMMENT, NEW_SYMBOLS = range(6)
+    NOTHING, COMMENT, NEW_SYMBOLS = range(3)
+
+
+# a keyword at the start of a line, such as "BO_ ", "BU_:" or "BA_DEF_\t"
+_STATEMENT = re.compile(r"[A-Z][A-Z_]*_(?!\w)")
+# a quote and a semicolon at the end of a line; after a backslash the quote can belong to the comment
+_COMMENT_END = re.compile(r'(?P<backslash>\\?)" *;\Z')
+# how far to search for the end of a comment after an escaped quote and a semicolon
+_COMMENT_LOOKAHEAD = 100
 
 
 _MatchT = typing.TypeVar("_MatchT", str, bytes)
@@ -678,10 +686,9 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
     dbc_comment_encoding = options.get("dbcImportCommentEncoding", dbc_import_encoding)
     float_factory = FloatFactory.get_float_factory()
 
-    i = 0
-
     follow_up = _FollowUps.NOTHING
     comment = ""
+    comment_target = None  # type: typing.Union[canmatrix.Signal, canmatrix.Frame, canmatrix.Ecu, None]
     signal = None  # type: typing.Optional[canmatrix.Signal]
     frame = None
     board_unit = None
@@ -703,44 +710,52 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
     def add_frame_by_id(new_frame):  # type: (canmatrix.Frame) -> None
         frames_by_id[hash_arbitration_id(new_frame.arbitration_id)] = new_frame
 
-    for line in f:
-        i = i + 1
+    lines = list(f)
+    line_number = 0
+
+    def decode_line(raw_line):  # type: (bytes) -> str
+        return raw_line.decode(dbc_import_encoding, "replace").strip()
+
+    def comment_is_complete(text):  # type: (str) -> bool
+        """Check if the comment ends with this decoded and stripped line.
+
+        An escaped quote can be part of the comment, or the comment ends with a backslash. It is only
+        part of the comment if the end of the comment follows before the next statement."""
+        comment_end = _COMMENT_END.search(text)
+        if comment_end is None:
+            return False
+        if not comment_end.group("backslash"):
+            return True
+        for next_line in lines[line_number:line_number + _COMMENT_LOOKAHEAD]:
+            next_text = decode_line(next_line)
+            if _STATEMENT.match(next_text):
+                return True
+            if _COMMENT_END.search(next_text):
+                return False
+        return True
+
+    for line_number, line in enumerate(lines, 1):
+        i = line_number  # the loops below reuse i
         l = line.strip()
+        if follow_up == _FollowUps.COMMENT:
+            # blank lines and indentation belong to the comment
+            comment_line = line.rstrip(b"\r\n")
+            is_complete = comment_is_complete(decode_line(line))
+            if is_complete:
+                comment_line = comment_line[:comment_line.rindex(b'"')]
+            try:
+                comment += "\n" + comment_line.decode(dbc_comment_encoding).replace('\\"', '"')
+            except (LookupError, UnicodeError):
+                logger.error("Error decoding line: %d (%s)" % (i, line))
+            if is_complete:
+                follow_up = _FollowUps.NOTHING
+                if comment_target is not None:
+                    comment_target.add_comment(comment)
+            continue
         if len(l) == 0:
             continue
         try:
         # if 1==1:
-            if follow_up == _FollowUps.SIGNAL_COMMENT:
-                try:
-                    comment += "\n" + l.decode(dbc_comment_encoding).replace('\\"', '"')
-                except:
-                    logger.error("Error decoding line: %d (%s)" % (i, line))
-                if re.match(r'.*" *;\Z',l.decode(dbc_import_encoding).strip()) is not None:
-                    follow_up = _FollowUps.NOTHING
-                    if signal is not None:
-                        signal.add_comment(comment[:-1].strip()[:-1])
-                continue
-            elif follow_up == _FollowUps.FRAME_COMMENT:
-                try:
-                    comment += "\n" + l.decode(dbc_comment_encoding).replace('\\"', '"')
-                except:
-                    logger.error("Error decoding line: %d (%s)" % (i, line))
-                if re.match(r'.*" *;\Z',l.decode(dbc_import_encoding).strip()) is not None:
-                    follow_up = _FollowUps.NOTHING
-                    if frame is not None:
-                        frame.add_comment(comment[:-1].strip()[:-1])
-                continue
-            elif follow_up == _FollowUps.BOARD_UNIT_COMMENT:
-                try:
-                    comment += "\n" + \
-                        l.decode(dbc_comment_encoding).replace('\\"', '"')
-                except:
-                    logger.error("Error decoding line: %d (%s)" % (i, line))
-                if re.match(r'.*" *;\Z',l.decode(dbc_import_encoding).strip()) is not None:
-                    follow_up = _FollowUps.NOTHING
-                    if board_unit is not None:
-                        board_unit.add_comment(comment[:-1].strip()[:-1])
-                continue
             decoded = l.decode(dbc_import_encoding).strip()
             if follow_up == _FollowUps.NEW_SYMBOLS:
                 # the NS_ section lists bare symbol names, one per line, until
@@ -878,7 +893,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 regexp_raw = re.compile(pattern.encode(dbc_import_encoding))
                 temp = regexp.match(decoded)
                 temp_raw = _match(regexp_raw, l)
-                if temp:
+                if temp and comment_is_complete(temp.group(0)):
                     # unknown frame id -- the None dereference below is contained by the per-line handler
                     frame = typing.cast(Frame, get_frame_by_id(ArbitrationId.from_compound_integer(int(temp.group(1)))))
                     signal = frame.signal_by_name(temp.group(2))
@@ -895,7 +910,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                     regexp = re.compile(pattern)
                     regexp_raw = re.compile(pattern.encode(dbc_import_encoding))
                     temp = regexp.match(decoded)
-                    temp_raw = _match(regexp_raw, l)
+                    temp_raw = _match(regexp_raw, line.lstrip().rstrip(b"\r\n"))
                     if temp:
                         # unknown frame id -- the None dereference below is contained by the per-line handler
                         frame = typing.cast(Frame, get_frame_by_id(ArbitrationId.from_compound_integer(int(temp.group(1)))))
@@ -907,7 +922,8 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                             logger.error(
                                 "Error decoding line: %d (%s)" %
                                 (i, line))
-                        follow_up = _FollowUps.SIGNAL_COMMENT
+                        comment_target = signal
+                        follow_up = _FollowUps.COMMENT
 
             elif decoded.startswith("CM_ BO_ "):
                 pattern = r"^CM_ +BO_ +(\S+) +\"(.*)\" *;"
@@ -915,7 +931,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 regexp_raw = re.compile(pattern.encode(dbc_import_encoding))
                 temp = regexp.match(decoded)
                 temp_raw = _match(regexp_raw, l)
-                if temp:
+                if temp and comment_is_complete(temp.group(0)):
                     frame = get_frame_by_id(ArbitrationId.from_compound_integer(int(temp.group(1))))
                     if frame:
                         try:
@@ -930,7 +946,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                     regexp = re.compile(pattern)
                     regexp_raw = re.compile(pattern.encode(dbc_import_encoding))
                     temp = regexp.match(decoded)
-                    temp_raw = _match(regexp_raw, l)
+                    temp_raw = _match(regexp_raw, line.lstrip().rstrip(b"\r\n"))
                     if temp:
                         frame = get_frame_by_id(ArbitrationId.from_compound_integer(int(temp.group(1))))
                         try:
@@ -940,14 +956,15 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                             logger.error(
                                 "Error decoding line: %d (%s)" %
                                 (i, line))
-                        follow_up = _FollowUps.FRAME_COMMENT
+                        comment_target = frame
+                        follow_up = _FollowUps.COMMENT
             elif decoded.startswith("CM_ BU_ "):
                 pattern = r"^CM_ +BU_ +(\S+) +\"(.*)\" *;"
                 regexp = re.compile(pattern)
                 regexp_raw = re.compile(pattern.encode(dbc_import_encoding))
                 temp = regexp.match(decoded)
                 temp_raw = _match(regexp_raw, l)
-                if temp:
+                if temp and comment_is_complete(temp.group(0)):
                     board_unit = db.ecu_by_name(temp.group(1))
                     if board_unit:
                         try:
@@ -960,7 +977,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                     regexp = re.compile(pattern)
                     regexp_raw = re.compile(pattern.encode(dbc_import_encoding))
                     temp = regexp.match(decoded)
-                    temp_raw = _match(regexp_raw, l)
+                    temp_raw = _match(regexp_raw, line.lstrip().rstrip(b"\r\n"))
                     if temp:
                         board_unit = db.ecu_by_name(temp.group(1))
                         if board_unit:
@@ -971,7 +988,8 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                                 logger.error(
                                     "Error decoding line: %d (%s)" %
                                     (i, line))
-                            follow_up = _FollowUps.BOARD_UNIT_COMMENT
+                            comment_target = board_unit
+                            follow_up = _FollowUps.COMMENT
             elif decoded.startswith("BU_:"):
                 pattern = r"^BU_\:(.*)"
                 regexp = re.compile(pattern)

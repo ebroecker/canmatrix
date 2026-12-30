@@ -24,15 +24,15 @@ extern "C" {
 
 /** Tx frame testFrame1
  * Multi
- * Line
- * Frame comment
+ *  Line
+ *  Frame comment
  * CAN ID 0x123, DLC 8, cycle time 100 ms
  */
 typedef struct {
     /**
      * Multi
-     * Line
-     * Signal comment with a-umlaut: ä
+     *  Line
+     *  Signal comment with a-umlaut: ä
      * Unit: specialCharUnit°$
      * Integer mode: field value = physical value * 1
      */
