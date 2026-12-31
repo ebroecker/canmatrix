@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 import io
 import os
+import re
 from decimal import Decimal
 from pathlib import Path
 import tempfile
@@ -76,6 +77,46 @@ def test_kcd_negative_range_zero_max_roundtrip():
     # A zero upper bound is significant for a negative range. Keep the
     # existing treatment of [0, 0] where the reader computes the maximum.
     assert [(s.min, s.max) for s in reloaded.frames[0].signals] == [(-100, 0), (0, 127)]
+
+
+def _kcd_signal_xml(text, signal_name):
+    return re.search(r'<Signal[^>]*name="%s".*?</Signal>' % signal_name, text, re.DOTALL).group(0)
+
+
+def test_kcd_export_without_min_max_omits_bounds():
+    # explicit None: the attrs defaults do not run, min/max stay None.
+    # Before #1107 round 2 the export crashed with TypeError on float(None).
+    frame = canmatrix.Frame("Sample", arbitration_id=canmatrix.ArbitrationId(1), size=8)
+    frame.add_signal(canmatrix.Signal("NoRange", start_bit=0, size=8, min=None, max=None))
+    frame.add_signal(canmatrix.Signal("WithRange", start_bit=8, size=8, min=1, max=5))
+    matrix = CanMatrix()
+    matrix.add_frame(frame)
+    output = io.BytesIO()
+    canmatrix.formats.dump({"Bench": matrix}, output, "kcd")
+    text = output.getvalue().decode("utf-8")
+
+    # decision #1107: not specified -> attribute omitted, no calc fallback
+    no_range = _kcd_signal_xml(text, "NoRange")
+    assert 'min=' not in no_range and 'max=' not in no_range
+    # regression: set min/max are exported unchanged
+    with_range = _kcd_signal_xml(text, "WithRange")
+    assert 'min="1"' in with_range and 'max="5"' in with_range
+
+
+def test_kcd_export_unspecified_min_preserves_explicit_zero_max():
+    # owner decision #1107 round 2: with an unspecified min, an explicitly
+    # set max of 0 is written instead of being dropped (lossless).
+    frame = canmatrix.Frame("Sample", arbitration_id=canmatrix.ArbitrationId(1), size=8)
+    frame.add_signal(canmatrix.Signal("ZeroMax", start_bit=0, size=8, min=None, max=0))
+    matrix = CanMatrix()
+    matrix.add_frame(frame)
+    output = io.BytesIO()
+    canmatrix.formats.dump({"Bench": matrix}, output, "kcd")
+    text = output.getvalue().decode("utf-8")
+
+    zero_max = _kcd_signal_xml(text, "ZeroMax")
+    assert 'max="0"' in zero_max
+    assert 'min=' not in zero_max
 
 
 def test_kcd_one_letter_ecu_roundtrip():

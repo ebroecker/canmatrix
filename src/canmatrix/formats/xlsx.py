@@ -64,7 +64,7 @@ sty_sender_green_first_frame = 0
 
 
 def write_ecu_matrix(ecu_list, signal, frame, worksheet, row, col, first_frame):
-    # type: (typing.Sequence[str], typing.Optional[canmatrix.Signal], canmatrix.Frame, xlsxwriter.workbook.Worksheet, int, int, xlsxwriter.workbook.Format) -> int
+    # type: (typing.Sequence[str], typing.Optional[canmatrix.Signal], canmatrix.Frame, typing.Any, int, int, typing.Any) -> int
     # first-frame - style with borders:
     if first_frame == sty_first_frame:
         norm = sty_first_frame
@@ -107,7 +107,7 @@ def write_ecu_matrix(ecu_list, signal, frame, worksheet, row, col, first_frame):
 
 
 def write_excel_line(worksheet, row, col, row_array, style):
-    # type: (openpyxl.workbook.Worksheet, int, int, typing.Sequence[typing.Any], xlsxwriter.workbook.Format) -> int
+    # type: (openpyxl.workbook.Worksheet, int, int, typing.Sequence[typing.Any], typing.Any) -> int
     for item in row_array:
         worksheet.cell(row=row+1, column=col+1).value = item
         if style != 0:
@@ -229,7 +229,7 @@ def dump(db, filename, **options):
     write_excel_line(worksheet, 0, 0, row_array, sty_header)
 
     if db.type == matrix_class.CAN:
-        frame_hash = {}
+        frame_hash = {}  # type: typing.Dict[typing.Any, Frame]
         logger.debug("DEBUG: Length of db.frames is %d", len(db.frames))
         for frame in db.frames:
             if frame.is_complex_multiplexed:
@@ -331,8 +331,12 @@ def dump(db, filename, **options):
                 (frontRow, back_row) = canmatrix.formats.xls_common.get_signal(db, frame, sig, motorola_bit_format, byte_base)
                 write_excel_line(worksheet, row, front_col, frontRow, signal_style)
 
-                if float(sig.min) != 0 or float(sig.max) != 1.0:
-                    back_row.insert(0, canmatrix.formats.xls_common.get_range(sig))
+                if sig.min is None or sig.max is None:
+                    # min/max not specified -> empty cell, no calc_min()/calc_max()
+                    # fallback (decision #1107, same fix as xls.py in #1113)
+                    back_row.insert(0, "")
+                elif float(sig.min) != 0 or float(sig.max) != 1.0:
+                    back_row.insert(0, canmatrix.formats.xls_common.get_range_or_empty(sig))
                 else:
                     back_row.insert(0, "")
                 back_row.insert(0, "")
@@ -464,6 +468,11 @@ def load(file, **options):
                 cycle_time = 0
             new_frame.cycle_time = cycle_time
 
+        # new_frame is always set here: the first row either breaks on an empty
+        # ID cell above or creates a frame; later rows keep the last frame
+        # (same narrowing as xls.py in #1112)
+        new_frame = typing.cast(Frame, new_frame)
+
         # new signal detected
         if get_if_possible(row, 'Signal Name') != signal_name:
             receiver = []  # type: typing.List[str]
@@ -524,6 +533,13 @@ def load(file, **options):
                     new_frame.add_signal(new_signal)
                     new_signal.add_comment(signal_comment)
                 # function = get_if_possible(row, 'Function / Increment Unit')
+
+        # '-' rows are value-table continuations of the previous signal, so
+        # new_signal intentionally keeps the last created signal; it is None
+        # only for a malformed file whose first signal row is '-' (loud
+        # AttributeError then, unchanged by this no-op cast)
+        new_signal = typing.cast(Signal, new_signal)
+
         value = get_if_possible(row, 'Value')
         if value is not None:
             value = str(value)

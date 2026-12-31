@@ -117,13 +117,10 @@ module = [
     "canmatrix.formats.eds",
     "canmatrix.formats.fibex",
     "canmatrix.formats.json",
-    "canmatrix.formats.kcd",
     "canmatrix.formats.ldf",
     "canmatrix.formats.odx",
     "canmatrix.formats.scapy",
     "canmatrix.formats.sym",
-    "canmatrix.formats.xls_common",
-    "canmatrix.formats.xlsx",
     "canmatrix.formats.yaml",
 ]
 ignore_errors = true
