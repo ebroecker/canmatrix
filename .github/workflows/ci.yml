@@ -76,28 +76,36 @@ jobs:
           github-token: ${{ secrets.github_token }}
           parallel-finished: true
 
-  # static-code-analysis:
-  #   runs-on: ubuntu-latest
-  #   steps:
-  #   - uses: actions/checkout@v3
-  #   - name: Set up Python
-  #     uses: actions/setup-python@v4
-  #     with:
-  #       python-version: "3.10"
-  #   - name: Install dependencies
-  #     run: |
-  #       python -m pip install --upgrade pip
-  #       pip install -e .[lint]
-  #   - name: ruff
-  #     run: |
-  #       ruff check can
-  #   - name: pylint
-  #     run: |
-  #       pylint \
-  #       src/**.py \
-  #       can/io \
-  #       doc/conf.py \
-  #       examples/**.py \
+  static-code-analysis:
+    name: mypy (core modules blocking, whole package informational)
+    # ubuntu-24.04 because setup-python cannot provide 3.9 on the newest
+    # ubuntu runner; 3.9 matches tool.mypy python_version in pyproject.toml
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v4
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.9"
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -e .[dev]
+    - name: Show mypy version
+      run: mypy --version
+    - name: mypy core modules (blocking)
+      run: |
+        mypy src/canmatrix/_canmatrix.py src/canmatrix/Signal.py src/canmatrix/Frame.py \
+          src/canmatrix/Ecu.py src/canmatrix/ArbitrationId.py src/canmatrix/Define.py \
+          --follow-imports=silent
+    # Informational trend only, deliberately non-blocking: currently reports
+    # 62 known errors in the non-format modules (measured 2026-12-31 on
+    # development @99732e6). Format-converter errors are suppressed via the
+    # tool.mypy.overrides entry in pyproject.toml. The step is expected to
+    # keep reporting errors until the stage-2 cleanup PRs land.
+    - name: mypy whole package (informational trend, non-blocking)
+      run: mypy src/canmatrix --follow-imports=silent
+      continue-on-error: true
 
   # format:
   #   runs-on: ubuntu-latest
