@@ -118,7 +118,7 @@ def to_dict(db, export_all=False, native_types=False, motorola_bit_format="lsb",
                               "is_extended_frame": frame.arbitration_id.extended,
                               "is_fd": frame.is_fd,
                               "length": frame.size,
-                              "signals": symbolic_signals}
+                              "signals": symbolic_signals}  # type: dict[str, typing.Any]
             if frame.is_complex_multiplexed:
                 symbolic_frame["is_complex_multiplexed"] = True
             if frame.mux_names:
@@ -167,8 +167,13 @@ def to_dict(db, export_all=False, native_types=False, motorola_bit_format="lsb",
                     "bit_length": signal.size,
                     "factor": number_converter(signal.factor),
                     "offset": number_converter(signal.offset),
-                    "min": number_converter(signal.min),
-                    "max": number_converter(signal.max),
+                    # TODO(#1107): with native_types=True (number_converter is float),
+                    # an explicit None min/max crashes here with TypeError (reproduced:
+                    # to_dict(export_all=True, native_types=True) on a signal with
+                    # min=None) -- export semantics for unset bounds pending owner
+                    # decision, see PR text (cf. the #1113 min/max decision).
+                    "min": number_converter(signal.min),  # type: ignore[arg-type]
+                    "max": number_converter(signal.max),  # type: ignore[arg-type]
                     "is_big_endian": signal.is_little_endian is False,
                     "is_signed": signal.is_signed,
                     "is_float": signal.is_float,

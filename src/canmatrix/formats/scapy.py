@@ -71,7 +71,9 @@ def get_fmt(signal):  # type: (canmatrix.Signal) -> str
 
 def get_fractional_digits(signal):  # type: (canmatrix.Signal) -> int
     """Return the number of decimal places that the physical values of the signal need."""
-    return max(0, *(-decimal.Decimal(str(number)).normalize().as_tuple().exponent
+    # the decimal stubs type the exponent as Union[int, Literal['n', 'N', 'F']]
+    # (NaN/Infinity); factor and offset are finite numbers, so it is an int here
+    return max(0, *(-typing.cast(int, decimal.Decimal(str(number)).normalize().as_tuple().exponent)
                     for number in (signal.factor, signal.offset)))
 
 
@@ -104,8 +106,10 @@ def dump(db, f, **options):  # type: (canmatrix.CanMatrix, typing.IO, **typing.A
             logger.warning("%s.%s is not exported, scapy only supports floats with 32 bits", frame.name, signal.name)
         signals = [signal for signal in frame.signals if signal not in unsupported]
 
-        if frame.is_multiplexed and not frame.is_complex_multiplexed:
-            multiplexer = frame.get_multiplexer
+        # is_multiplexed is equivalent to "get_multiplexer is not None" (both check
+        # the same signal predicate); binding the property once lets mypy narrow it
+        multiplexer = frame.get_multiplexer
+        if multiplexer is not None and not frame.is_complex_multiplexed:
             scapy_decoder += u'        ' + signal_field_line(multiplexer) + '\n'
             for signal in signals:
                 if signal != multiplexer and signal.mux_val is not None:

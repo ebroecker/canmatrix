@@ -1,3 +1,5 @@
+import typing
+
 import ldfparser
 # import canmatrix
 import ldfparser.encoding
@@ -7,7 +9,7 @@ from canmatrix.Signal import Signal
 from canmatrix._canmatrix import CanMatrix
 
 
-def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatrix
+def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
     ldf = ldfparser.parse_ldf(path=f.name)  # using f.name is not nice, but works
 
     db = CanMatrix()

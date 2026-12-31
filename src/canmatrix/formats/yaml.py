@@ -28,7 +28,7 @@ import typing
 import canmatrix
 from canmatrix.formats import _dict_codec
 
-import yaml  # noqa: F401  (import guarded by formats/__init__.py)
+import yaml  # type: ignore[import-untyped]  # noqa: F401  (import guarded by formats/__init__.py; pyyaml ships no stubs)
 
 
 def dump(db, f, **options):

@@ -1,6 +1,7 @@
 from lxml import etree
 import canmatrix.formats
 import decimal
+import typing
 
 from canmatrix.utils import arbitration_id_converter
 
@@ -235,7 +236,8 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
         if value is not None:
             tx_can_id = int(value.text, 16)
 
-    info_struct = {} # get_odx_info(eo, "REQUEST")
+    # get_odx_info(eo, "REQUEST")
+    info_struct = {}  # type: typing.Dict[typing.Any, typing.Any]
     tx_frame = Frame(arbitration_id=arbitration_id_converter(tx_can_id),
                                          name="Diag_Reqest", size=8)
 
