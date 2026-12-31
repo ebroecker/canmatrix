@@ -707,6 +707,9 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 follow_up = _FollowUps.NEW_SYMBOLS
                 continue
             if decoded.startswith("BO_ "):
+                # the SG_ lines of a frame that fails to load must not end up
+                # in the frame before it
+                frame = None
                 regexp = re.compile(r"^BO_ ([^\ ]+) ([^\ ]+) *: *([^\ :]+) ([^\ ]+)")
                 temp = regexp.match(decoded)
     #            db.frames.addFrame(Frame(temp.group(1), temp.group(2), temp.group(3), temp.group(4)))
