@@ -369,12 +369,15 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
     for frame in db.frames:
         frame.cycle_time = canmatrix.utils.decode_cycle_time(frame.attribute("GenMsgCycleTime", db=db))
         for signal in frame.signals:
-            signal.cycle_time = canmatrix.utils.decode_cycle_time(signal.attribute("GenSigCycleTime", db=db))
+            # no define default for signals: a GenSigCycleTime default would give signals
+            # a cycle time the file never specified and change effective_cycle_time
+            # (gcd over all cycle times) of frames that are correct today (#1087)
+            signal.cycle_time = canmatrix.utils.decode_cycle_time(signal.attributes.get("GenSigCycleTime", 0))
             set_initial_value(signal, signal.attributes.get("GenSigStartValue", default_start_value))
     free_signals_dummy_frame = db.frame_by_name("VECTOR__INDEPENDENT_SIG_MSG")
     if free_signals_dummy_frame is not None and free_signals_dummy_frame.arbitration_id == 0x40000000:
         db.signals = free_signals_dummy_frame.signals
-        db.del_frame(free_signals_dummy_frame)
+        db.remove_frame(free_signals_dummy_frame)
     return db
 
 

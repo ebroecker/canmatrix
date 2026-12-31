@@ -156,7 +156,7 @@ def copy_signal(signal_glob, source_db, target_db):
                 # update enum data types if needed:
                 if source_db.signal_defines[attribute].type == 'ENUM':
                     temp_attr = source_signal.attribute(attribute, db=source_db)
-                    if temp_attr not in target_db.signal_defines[attribute].values:
+                    if temp_attr is not None and temp_attr not in target_db.signal_defines[attribute].values:
                         target_db.signal_defines[attribute].values.append(copy.deepcopy(temp_attr))
                         target_db.signal_defines[attribute].update()
                 # only default value exists in source but is different to default value in target

@@ -157,7 +157,7 @@ def convert(infile, out_file_name, **options):  # type: (str, str, **str) -> Non
         if 'deleteFrame' in options and options['deleteFrame'] is not None:
             delete_frame_names = options['deleteFrame'].split(',')
             for frame_name in delete_frame_names:
-                db.del_frame(frame_name)
+                db.remove_frame(frame_name)
         if 'addFrameReceiver' in options and options['addFrameReceiver'] is not None:
             touples = options['addFrameReceiver'].split(',')
             for touple in touples:
@@ -206,7 +206,7 @@ def convert(infile, out_file_name, **options):  # type: (str, str, **str) -> Non
                 if frame.size > int(options['skipLongDlc'])
             ]
             for frame in delete_frame_list:
-                db.del_frame(frame)
+                db.remove_frame(frame)
 
         if 'cutLongFrames' in options and options['cutLongFrames'] is not None:
             for frame in db.frames:
@@ -270,13 +270,13 @@ def convert(infile, out_file_name, **options):  # type: (str, str, **str) -> Non
         ]
         if options.get('ignorePduContainer'):
             for frame in frame_pdu_container_list:
-                db.del_frame(frame)
+                db.remove_frame(frame)
         else:
             # convert PDU contained frames to multiplexed frame
             for frame in frame_pdu_container_list:
                 logger.warning("%s converted to Multiplexed frame", frame.name)
                 new_frame = convert_pdu_container_to_multiplexed(frame)
-                db.del_frame(frame)
+                db.remove_frame(frame)
                 db.add_frame(new_frame)
 
         if options.get('signalNameFromAttrib') is not None:
@@ -313,7 +313,7 @@ def convert(infile, out_file_name, **options):  # type: (str, str, **str) -> Non
                     for signal in frame:
                         db.del_signal(signal)
                         logger.info("Deleted %s",(frame.name+"::"+signal.name))
-                    db.del_frame(frame)
+                    db.remove_frame(frame)
 
         # Check & Warn for Receiver Node against signals
         if options.get('checkSignalReceiver') is not None and options['checkSignalReceiver']:

@@ -102,3 +102,77 @@ def test_j1939_decoder_decodes_bam_transfer():
 
 def test_j1939_decoder_bam_transfer_without_matrix():
     assert decode_bam_transfer(None)[-1] == ("BAM last data", {})
+
+
+def test_bam_interleaved_sources():
+    """Two concurrent BAM transfers from different source addresses must not mix.
+
+    Regression test for the per-(source, PGN) reassembly state: with the old
+    single shared state, the second announcement reset the first stream and
+    the data frames were appended to the wrong transfer.
+    """
+    matrix = canmatrix.CanMatrix()
+    for name, frame_id in [("StreamA", 0x18FF0000), ("StreamB", 0x18FE0000)]:
+        frame = canmatrix.Frame(name, size=10, arbitration_id=ArbitrationId(id=frame_id, extended=True))
+        frame.add_signal(canmatrix.Signal("LastByte", start_bit=72, size=8, is_signed=False))
+        matrix.add_frame(frame)
+
+    decoder = canmatrix.j1939_decoder.j1939_decoder()
+    # stream A: source 0x80, PGN 0xFF00, payload bytes 1..10
+    # stream B: source 0x81, PGN 0xFE00, payload bytes 101..110
+    transcript = [
+        (0x18ECFF80, [0x20, 10, 0, 2, 0xff, 0x00, 0xff, 0x00]),    # A announce (PGN 0xFF00)
+        (0x18ECFF81, [0x20, 10, 0, 2, 0xff, 0x00, 0xfe, 0x00]),    # B announce (PGN 0xFE00)
+        (0x18EBFF80, [1, 1, 2, 3, 4, 5, 6, 7]),                    # A data 1
+        (0x18EBFF81, [1, 101, 102, 103, 104, 105, 106, 107]),      # B data 1
+        (0x18EBFF80, [2, 8, 9, 10, 0xff, 0xff, 0xff, 0xff]),        # A data 2 (last)
+        (0x18EBFF81, [2, 108, 109, 110, 0xff, 0xff, 0xff, 0xff]),  # B data 2 (last)
+    ]
+    results = [decoder.decode(ArbitrationId(id=can_id, extended=True), bytes(data), matrix)
+               for can_id, data in transcript]
+
+    assert results[0] == ("BAM          ", {})
+    assert results[1] == ("BAM          ", {})
+    assert results[2] == ("BAM data     ", {})
+    assert results[3] == ("BAM data     ", {})
+    assert results[4][0] == "BAM last data"
+    assert results[4][1]["LastByte"].raw_value == 10
+    assert results[5][0] == "BAM last data"
+    assert results[5][1]["LastByte"].raw_value == 110
+    # both streams are cleaned up after their last data block
+    assert decoder._bam_streams == {}
+
+
+def test_j1939_dbc_is_loaded_lazily(monkeypatch):
+    """Importing the module and constructing a decoder must not read j1939.dbc.
+
+    The bundled database is only read on the first decode() call.
+    """
+    import importlib
+    import importlib.resources
+
+    def fail_on_read(*args, **kwargs):
+        raise AssertionError("j1939.dbc was read unexpectedly")
+
+    monkeypatch.setattr(importlib.resources, "files", fail_on_read)
+    monkeypatch.setattr(canmatrix.j1939_decoder.pkgutil, "get_data", fail_on_read)
+
+    importlib.reload(canmatrix.j1939_decoder)  # module import must not read the dbc
+    decoder = canmatrix.j1939_decoder.j1939_decoder()  # construction must not read it either
+
+    with pytest.raises(AssertionError):
+        # the first decode() triggers the lazy load (and thus the spy)
+        decoder.decode(ArbitrationId(id=0x0CF00400, extended=True), bytes(8))
+
+
+def test_known_pgn_eec1():
+    """PGN 61444 (Electronic Engine Controller 1) decodes against the bundled dbc."""
+    decoder = canmatrix.j1939_decoder.j1939_decoder()
+    arbitration_id = ArbitrationId(id=0x0CF00400, extended=True)
+    assert arbitration_id.pgn == 61444
+
+    description, signals = decoder.decode(arbitration_id, bytes.fromhex("F4DEDE3028FFF0FF"))
+
+    assert description == "J1939 known: EEC1"
+    # Engine_Speed: start_bit 24, 16 bit little endian, factor 1 -> 0x30 + 0x28 * 256
+    assert signals["Engine_Speed"].raw_value == 10288

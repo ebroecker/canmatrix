@@ -44,6 +44,9 @@ datatype_mapping = {0x1: ["BOOLEAN", 1],
                     0x1B: ["UNSIGNED64", 64],
                     }
 
+# reserved or invalid data types, handled like the types without a size
+unknown_datatype = ["UNKNOWN", 0]
+
 cmd_values = {  1: 'switch to state "Operational"',
                 2 : 'switch to state "Stop"',
                 0x80 : 	'switch to state "Pre-Operational"',
@@ -56,9 +59,9 @@ def name_cleanup(in_str):
     return rets_str
 
 def get_bit_length(data_type_code):
-    return  datatype_mapping[data_type_code][1]
+    return  datatype_mapping.get(data_type_code, unknown_datatype)[1]
 def get_data_type_name(data_type_code):
-    return  datatype_mapping[data_type_code][0]
+    return  datatype_mapping.get(data_type_code, unknown_datatype)[0]
     
 def create_signal(name, data_type_code, **kwargs):  # type: (str, int, **typing.Any) -> Signal
     """Create a signal with the sign and the float type of the CANopen data type."""
@@ -83,7 +86,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
     signal_group_counter = 1
 
     node_name = od.device_information.product_name
-    if len(node_name) == 0:
+    if not node_name:
         node_name = "DUMMY"
     plc_name = "PLC"
     if generic is True:
@@ -236,6 +239,9 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
     #            print(f"  Warning: No mapping parameter found for {pdo_type} PDO at index 0x{map_index:04X}.")
                 continue
             num_entries = mapping_param[0].default if 0 in mapping_param else 0
+            if num_entries is None:
+                # the default value is optional, use all entries of the mapping
+                num_entries = max(mapping_param)
             current_bit_start = 0
             for subindex in range(1, num_entries + 1):
                 mapping_entry = mapping_param.get(subindex)

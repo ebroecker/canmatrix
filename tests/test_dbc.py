@@ -66,6 +66,51 @@ def test_extra_whitespace_frame_define_roundtrips():
     assert "VFrameFormat" in reloaded.frame_defines
 
 
+@pytest.mark.parametrize("definition, default, expected", [
+    ("INT 0 15", "0", {"Classic": "", "ClassicExtended": "", "Fd": "fd", "FdExtended": "fd", "J1939": "j1939",
+                       "Default": "", "DefaultExtended": ""}),
+    ("HEX 0 15", "15", {"Classic": "", "ClassicExtended": "", "Fd": "fd", "FdExtended": "fd", "J1939": "j1939",
+                        "Default": "fd", "DefaultExtended": "fd"}),
+    # the default cannot make a J1939 frame of a frame with a standard identifier
+    ("INT 0 15", "3", {"Classic": "", "ClassicExtended": "", "Fd": "fd", "FdExtended": "fd", "J1939": "j1939",
+                       "Default": "", "DefaultExtended": "j1939"}),
+    ('ENUM "StandardCAN","ExtendedCAN","reserved","J1939PG",' + '"reserved",' * 10 + '"StandardCAN_FD","ExtendedCAN_FD"',
+     '"J1939PG"', {"Classic": "", "ClassicExtended": "", "Fd": "fd", "FdExtended": "fd", "J1939": "j1939",
+                   "Default": "", "DefaultExtended": "j1939"}),
+])
+def test_frame_format_number_and_default(definition, default, expected, caplog):
+    frames = [("Classic", 1, 0), ("ClassicExtended", 0x80000001, 1), ("J1939", 0x98FEF100, 3), ("Fd", 2, 14),
+              ("FdExtended", 0x80000002, 15), ("Default", 3, None), ("DefaultExtended", 0x98FEF200, None)]
+    lines = ["BO_ {} {}: 8 Vector__XXX\n".format(arbitration_id, name) for name, arbitration_id, _ in frames]
+    lines.append('BA_DEF_ BO_ "VFrameFormat" {};'.format(definition))
+    lines.append('BA_DEF_DEF_ "VFrameFormat" {};'.format(default))
+    lines += ['BA_ "VFrameFormat" BO_ {} {};'.format(arbitration_id, frame_format)
+              for _, arbitration_id, frame_format in frames if frame_format is not None]
+
+    def frame_formats(matrix):
+        return {frame.name: "fd" * frame.is_fd + "j1939" * frame.is_j1939 for frame in matrix.frames}
+
+    matrix = canmatrix.formats.loads_flat("\n".join(lines), "dbc")
+    assert frame_formats(matrix) == expected
+    # one warning for the file, and none for an enumeration
+    warnings = [record.getMessage() for record in caplog.records if "VFrameFormat" in record.getMessage()]
+    assert len(warnings) == (0 if definition.startswith("ENUM") else 1)
+    assert all("defined as " + definition[:3] in warning and "3=J1939PG" in warning for warning in warnings)
+
+    out = io.BytesIO()
+    canmatrix.formats.dump(matrix, out, "dbc")
+    assert frame_formats(canmatrix.formats.loads_flat(out.getvalue(), "dbc")) == expected
+    # the file has numbers for all types of the attribute
+    exported = [line.split()[-1] for line in out.getvalue().decode().splitlines() if line.startswith('BA_ "VFrameFormat"')]
+    assert len(exported) == len(frames)
+    assert all(value.rstrip(";").isdigit() for value in exported)
+
+
+def test_unused_frame_format_number_has_no_warning(caplog):
+    canmatrix.formats.loads_flat('BO_ 1 Classic: 8 Vector__XXX\n\nBA_DEF_ BO_ "VFrameFormat" INT 0 15;\n', "dbc")
+    assert "VFrameFormat" not in caplog.text
+
+
 def test_new_symbols_section_roundtrips():
     # The NS_ ("new symbols") section lists the DBC keywords a file uses. It was
     # never parsed, and dump() always wrote an empty NS_ :, so a dbc->dbc
@@ -571,7 +616,9 @@ def _cycle_times(matrix):
 def test_cycle_time_from_default():
     matrix = canmatrix.formats.loads_flat(CYCLE_TIME_DEFAULTS, "dbc")
 
-    assert _cycle_times(matrix) == {"Default": [100, 50, 10], "Own": [20, 50], "Zero": [0, 0]}
+    # the frame default applies (#1082), the signal default does not (#1087):
+    # signals without an own GenSigCycleTime keep a cycle time of 0
+    assert _cycle_times(matrix) == {"Default": [100, 0, 10], "Own": [20, 0], "Zero": [0, 0]}
 
 
 @pytest.mark.parametrize("export_type", ["dbc", "dbf"])
@@ -592,7 +639,69 @@ def test_export_cycle_time_with_default(export_type):
     out = io.BytesIO()
     canmatrix.formats.dump(matrix, out, export_type)
     exported = canmatrix.formats.loads_flat(out.getvalue(), export_type)
-    assert _cycle_times(exported) == {"Default": [0, 50, 10], "Own": [100, 0], "Zero": [5, 0]}
+    assert _cycle_times(exported) == {"Default": [0, 0, 10], "Own": [100, 0], "Zero": [5, 0]}
+
+
+def test_gensigcycletime_default_ignored():
+    """Phase-1-Nachweis zu #1087: ein GenSigCycleTime-Default (BA_DEF_DEF_) darf
+    Signalen ohne eigene BA_-Zeile keine Zykluszeit geben.
+
+    Gemessen auf development mit #1082 (vor diesem Fix): das Signal bekam
+    cycle_time 100 statt 0, und effective_cycle_time kippte per gcd von 30
+    auf 10 (gcd(30, 100)), obwohl Frame und Datei unveraendert korrekt waren.
+    """
+    dbc = textwrap.dedent(u'''\
+        BO_ 256 Status: 8 Vector__XXX
+         SG_ Speed : 0|8@1+ (1,0) [0|255] "" Vector__XXX
+
+        BO_ 257 Slow: 8 Vector__XXX
+         SG_ Speed : 0|8@1+ (1,0) [0|255] "" Vector__XXX
+
+        BO_ 258 Defaulted: 8 Vector__XXX
+         SG_ Speed : 0|8@1+ (1,0) [0|255] "" Vector__XXX
+
+        BA_DEF_ BO_ "GenMsgCycleTime" INT 0 65535;
+        BA_DEF_ SG_ "GenSigCycleTime" INT 0 65535;
+        BA_DEF_DEF_ "GenMsgCycleTime" 100;
+        BA_DEF_DEF_ "GenSigCycleTime" 100;
+        BA_ "GenMsgCycleTime" BO_ 256 10;
+        BA_ "GenMsgCycleTime" BO_ 257 30;
+    ''')
+    matrix = canmatrix.formats.loads_flat(dbc, "dbc")
+
+    status = matrix.frame_by_name("Status")
+    assert status.cycle_time == 10
+    assert status.signals[0].cycle_time == 0
+    assert status.effective_cycle_time == 10
+
+    # gcd(30, 100) waere 10: ohne Fix aenderte der Signal-Default die
+    # effective_cycle_time eines korrekten Frames
+    slow = matrix.frame_by_name("Slow")
+    assert slow.cycle_time == 30
+    assert slow.signals[0].cycle_time == 0
+    assert slow.effective_cycle_time == 30
+
+    # Kernfeature aus #1082 bleibt: Frame ohne eigene Zeile bekommt den Default
+    defaulted = matrix.frame_by_name("Defaulted")
+    assert defaulted.cycle_time == 100
+    assert defaulted.signals[0].cycle_time == 0
+
+
+@pytest.mark.parametrize("define, default", [
+    ('ENUM "NoCycle","Fast"', '"NoCycle"'),
+    ('STRING', '"unknown"'),
+])
+def test_cycle_time_ignores_a_default_without_a_number(define, default):
+    """Guard aus #1087: ein nicht-numerischer Define-Default ergibt 0, kein Crash."""
+    dbc = textwrap.dedent(u'''\
+        BO_ 17 Frame_1: 8 Vector__XXX
+         SG_ sig1 : 0|8@1- (1,0) [0|0] "" Vector__XXX
+
+        BA_DEF_ BO_ "GenMsgCycleTime" {};
+        BA_DEF_DEF_ "GenMsgCycleTime" {};
+    ''').format(define, default)
+    matrix = canmatrix.formats.loads_flat(dbc, "dbc")
+    assert matrix.frames[0].cycle_time == 0
 
 
 @pytest.mark.parametrize("default", ['', 'BA_DEF_DEF_ "GenMsgCycleTime" "";'])
@@ -1254,3 +1363,21 @@ def test_cycle_time_survives_json_round_trip():
     reloaded = canmatrix.formats.dbc.load(outdbc)
 
     assert reloaded.frames[0].cycle_time == 100
+
+
+@pytest.mark.parametrize("bad_frame_line", [
+    "BO_ 257 NoTransmitter: 2",
+    "BO_ 274923520 IdTooLong: 2 ECU1",
+])
+def test_signals_of_an_unreadable_frame_are_not_added_to_the_previous_frame(bad_frame_line):
+    dbc = io.BytesIO(textwrap.dedent(u'''\
+    BO_ 256 Good: 2 ECU1
+     SG_ GoodSig : 0|8@1+ (1,0) [0|255] "" Vector__XXX
+
+    {}
+     SG_ OtherSig : 0|16@1+ (1,0) [0|65535] "" Vector__XXX
+    ''').format(bad_frame_line).encode('utf-8'))
+    matrix = canmatrix.formats.dbc.load(dbc)
+
+    assert [frame.name for frame in matrix.frames] == ["Good"]
+    assert [signal.name for signal in matrix.frames[0].signals] == ["GoodSig"]

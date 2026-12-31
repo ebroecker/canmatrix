@@ -35,6 +35,9 @@ import canmatrix.exceptions
 from canmatrix.utils import normalize_value_table
 from canmatrix.FloatFactory import FloatFactory
 
+if typing.TYPE_CHECKING:
+    from canmatrix._canmatrix import CanMatrix
+
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +59,7 @@ class MultiplexerCondition(object):
     """One parent selector and the raw values which activate a signal."""
 
     parent = attr.ib(default="")  # type: str
-    value_ranges = attr.ib(converter=_normalize_multiplexer_ranges, factory=list)
+    value_ranges = attr.ib(converter=_normalize_multiplexer_ranges, factory=list)  # type: typing.MutableSequence[typing.MutableSequence[int]]
 
     def matches(self, raw_value):
         if raw_value is None:
@@ -88,6 +91,34 @@ def _normalize_multiplexer_conditions(conditions):
     return normalized
 
 
+def _get_float(value):
+    # type: (typing.Any) -> canmatrix.types.PhysicalValue
+    """Named wrapper around FloatFactory.get_float for use as attrs converter.
+
+    mypy does not accept classmethod references as attrs converters (#315).
+    """
+    return FloatFactory.get_float(value)
+
+
+def _convert_factor(value):
+    # type: (typing.Any) -> canmatrix.types.PhysicalValue
+    """Named attrs converter for Signal.factor: 0 is replaced by 1.0 (#315)."""
+    converted = FloatFactory.get_float(value)
+    return converted if converted != 0 else FloatFactory.get_float(1.0)
+
+
+def _convert_initial_value(value):
+    # type: (typing.Any) -> canmatrix.types.PhysicalValue
+    """Named attrs converter for Signal.initial_value (#315)."""
+    return FloatFactory.get_float(value) if value is not None else 0.0
+
+
+def _convert_optional_float(value):
+    # type: (typing.Any) -> canmatrix.types.OptionalPhysicalValue
+    """Named attrs converter for Signal.min/Signal.max: None passes through (#315)."""
+    return FloatFactory.get_float(value) if value is not None else value
+
+
 @attr.s(eq=False)
 class Signal(object):
     """
@@ -114,14 +145,8 @@ class Signal(object):
     size = attr.ib(default=0)  # type: int
     is_little_endian = attr.ib(default=True)  # type: bool
     is_signed = attr.ib(default=True)  # type: bool
-    offset = attr.ib(converter=float_factory)  # type: canmatrix.types.PhysicalValue
-    factor = attr.ib(
-        converter=lambda value, float_factory=float_factory: (
-            float_factory(value)
-            if float_factory(value) != 0
-            else float_factory(1.0)
-        )
-    )  # type: canmatrix.types.PhysicalValue
+    offset = attr.ib(converter=_get_float)  # type: canmatrix.types.PhysicalValue
+    factor = attr.ib(converter=_convert_factor)  # type: canmatrix.types.PhysicalValue
 
     unit = attr.ib(default="")  # type: str
     receivers = attr.ib(factory=list)  # type: typing.MutableSequence[str]
@@ -148,21 +173,9 @@ class Signal(object):
     calc_max_for_none = attr.ib(default=True)  # type: bool
 
     cycle_time = attr.ib(default=0)  # type: int
-    initial_value = attr.ib(
-        converter=lambda value, float_factory=float_factory: (
-            float_factory(value)
-            if value is not None
-            else 0.0
-        )
-    )  # type: canmatrix.types.PhysicalValue
-    scale_ranges = attr.ib(factory=list)
-    min = attr.ib(
-        converter=lambda value, float_factory=float_factory: (
-            float_factory(value)
-            if value is not None
-            else value
-        )
-    )  # type: typing.Union[int, decimal.Decimal, None]
+    initial_value = attr.ib(converter=_convert_initial_value)  # type: canmatrix.types.PhysicalValue
+    scale_ranges = attr.ib(factory=list)  # type: typing.MutableSequence[typing.Any]
+    min = attr.ib(converter=_convert_optional_float)  # type: canmatrix.types.OptionalPhysicalValue
 
     short_name = attr.ib(default="")  # type: str
 
@@ -188,13 +201,7 @@ class Signal(object):
     def set_default_min(self):  # type: () -> canmatrix.types.OptionalPhysicalValue
         return self.set_min()
 
-    max = attr.ib(
-        converter=lambda value, float_factory=float_factory: (
-            float_factory(value)
-            if value is not None
-            else value
-        )
-    )  # type: canmatrix.types.OptionalPhysicalValue
+    max = attr.ib(converter=_convert_optional_float)  # type: canmatrix.types.OptionalPhysicalValue
     @max.default
     def set_default_max(self):
         return self.set_max()
@@ -276,7 +283,7 @@ class Signal(object):
         return mux_value == self.mux_val
 
     def attribute(self, attributeName, db=None, default=None):
-        # type: (str, CanMatrix, typing.Any) -> typing.Any
+        # type: (str, typing.Optional[CanMatrix], typing.Any) -> typing.Any
         """Get any Signal attribute by its name.
 
         :param str attributeName: attribute name, can be mandatory (ex: start_bit, size) or optional (customer) attribute.
@@ -501,7 +508,7 @@ class Signal(object):
 
         if decode_to_str:
             try:
-                return self.values[value]
+                return self.values[typing.cast(int, value)]
             except KeyError:
                 pass
 

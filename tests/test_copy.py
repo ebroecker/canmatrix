@@ -145,3 +145,17 @@ def test_copy_keeps_signal_define_default_of_target(copy_function):
 
     assert old_signal.attribute("attr", target) == "1"
     assert new_signal.attribute("attr", target) == "5"
+
+
+def test_copy_signal_without_value_for_enum_define():
+    source = CanMatrix()
+    source.add_signal_defines("send_type", 'ENUM "cyclic","on_change"')
+    frame = Frame("Frame", arbitration_id=1)
+    frame.add_signal(Signal("Speed", size=8))
+    source.add_frame(frame)
+    target = CanMatrix()
+
+    canmatrix.copy.copy_signal("Speed", source, target)
+
+    assert target.signals[0].name == "Speed"
+    assert target.signal_defines["send_type"].definition == 'ENUM "cyclic","on_change"'

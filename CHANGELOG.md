@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0
 
 ### Added
 
@@ -17,13 +17,19 @@
 - `Frame.is_complex_multiplexed` is retained for compatibility but no longer selects the codec implementation or causes complex frames to be skipped.
 - Formats that cannot preserve advanced multiplexing raise `UnsupportedMultiplexError` instead of silently dropping frames or relationships.
 - Signal renaming updates every multiplexer parent reference.
+- `CanMatrix.remove_frame()` now accepts a frame instance or a frame name and is the canonical frame-removal API; internal call sites were switched over.
+- `Signal` attrs converters for `factor`, `initial_value`, `min` and `max` are now named module-level functions instead of lambdas, so mypy can process them (#315). Behavior is unchanged.
 
 ### Fixed
 
 - ARXML export writes a `DATA-CONSTR` for a signal whose limits narrow its raw range, so a round trip no longer widens that range back to the full bit range.
+- Docstring of `CanMatrix.remove_signal()` incorrectly referred to frames (copy-paste error).
+- DBC and DBF import no longer apply the `GenSigCycleTime` define default (`BA_DEF_DEF_`) to signals without an own value: it gave signals a cycle time the file never specified and could change `effective_cycle_time` (gcd over all cycle times) of otherwise correct frames. The `GenMsgCycleTime` frame default from #1082 is kept. See #1082, #1087.
+- `j1939_decoder`: BAM reassembly state is now kept per (source address, PGN), so concurrent BAM transfers from different sources no longer mix; mismatched transfers are logged instead of corrupting data. The bundled `j1939.dbc` is loaded lazily on the first `decode()` call via `importlib.resources`, so importing the module performs no file access.
 
 ### Compatibility notes
 
+- `CanMatrix.del_frame()` is deprecated (emits `DeprecationWarning`) and delegates to `remove_frame()`; it will be removed in the next major release.
 - Existing simple-multiplex encode/decode behavior and named selector values remain supported.
 - `EncodingComplexMultiplexed` remains importable for compatibility, but complex frames no longer raise it merely because they are complex multiplexed.
 - `muxer_for_signal` is meaningful as a legacy view only for single-parent signals; multi-parent signals use `multiplexer_conditions`.
