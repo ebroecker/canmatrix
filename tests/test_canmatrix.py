@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import decimal
+import logging
 
 import pytest
 from builtins import *
@@ -128,6 +129,28 @@ def test_canmatrix_decode_standard_frame_with_j1939(empty_matrix):
     assert decoded["sig"].raw_value == 5
     # a standard frame that is not in the matrix has no PGN to look for
     assert empty_matrix.decode(ArbitrationId(0x124, extended=False), bytes([5])) == {}
+
+
+def test_canmatrix_decode_unknown_frame_id_without_j1939(empty_matrix, caplog):
+    frame = Frame("standard", arbitration_id=ArbitrationId(0x123, extended=False), size=1)
+    frame.add_signal(Signal("sig", size=8))
+    empty_matrix.add_frame(frame)
+    # a matrix without j1939 frames takes the non-j1939 branch of decode()
+    assert not empty_matrix.contains_j1939
+    with caplog.at_level(logging.WARNING):
+        decoded = empty_matrix.decode(ArbitrationId(0x124, extended=False), bytes([5]))
+    assert decoded == {}
+    assert "Could not decode frame with id" in caplog.text
+    assert "292" in caplog.text  # raw id of the unknown frame (0x124)
+
+
+def test_canmatrix_decode_known_frame_id_without_j1939(empty_matrix):
+    frame = Frame("standard", arbitration_id=ArbitrationId(0x123, extended=False), size=1)
+    frame.add_signal(Signal("sig", size=8))
+    empty_matrix.add_frame(frame)
+    assert not empty_matrix.contains_j1939
+    decoded = empty_matrix.decode(ArbitrationId(0x123, extended=False), bytes([5]))
+    assert decoded["sig"].raw_value == 5
 
 
 def test_canmatrix_iterate_over_frames(empty_matrix, empty_frame):

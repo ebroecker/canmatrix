@@ -3,6 +3,7 @@
 
 
 import pytest
+import logging
 
 from canmatrix._canmatrix import CanMatrix
 from canmatrix.Signal import Signal
@@ -22,6 +23,38 @@ def test_merge():
 
     matrix1.merge([matrix2])
     assert len(matrix1.frames) == 2
+
+
+def test_merge_id_conflict_logs_conflicting_frame_name(caplog):
+    matrix1 = CanMatrix()
+    matrix1.add_frame(Frame("Frame1", arbitration_id=1))
+    matrix2 = CanMatrix()
+    matrix2.add_frame(Frame("Frame2", arbitration_id=1))
+    with caplog.at_level(logging.WARNING):
+        matrix1.merge([matrix2])
+    assert "ID Conflict" in caplog.text
+    assert "Frame1" in caplog.text  # name of the conflicting frame in the target
+    assert len(matrix1.frames) == 1
+
+
+def test_merge_id_conflict_with_unresolvable_target_frame(monkeypatch, caplog):
+    matrix1 = CanMatrix()
+    frame1 = Frame("Frame1", arbitration_id=1)
+    matrix1.add_frame(frame1)
+    matrix2 = CanMatrix()
+    matrix2.add_frame(Frame("Frame2", arbitration_id=1))
+
+    # copy_frame() detects the conflict with the same frame_by_id() lookup that
+    # merge() uses for the log message, so the None case cannot occur naturally;
+    # simulate a lookup that succeeds during the conflict check but returns None
+    # for the log line
+    lookups = iter([frame1, None])
+    monkeypatch.setattr(matrix1, "frame_by_id", lambda arbitration_id: next(lookups))
+
+    with caplog.at_level(logging.WARNING):
+        matrix1.merge([matrix2])
+    assert "ID Conflict" in caplog.text
+    assert "0x1" in caplog.text  # raw arbitration id logged instead of a name
 
 
 def test_copy_ecu_with_frames():

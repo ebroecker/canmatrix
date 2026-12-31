@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `CanMatrix.decode()` with an unknown frame id no longer crashes with `AttributeError` in matrices without J1939 frames (it logs a warning and returns `{}` instead, consistent with the J1939 branch), and the ID-conflict log path in `CanMatrix.merge()` no longer crashes when the conflicting frame cannot be resolved by `frame_by_id()` (it logs the raw arbitration id instead of a name); both latent `None` bugs were marked as open points in #1104.
+
 ## 1.4.0
 
 ### Added
