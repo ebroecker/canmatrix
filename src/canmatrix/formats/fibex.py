@@ -272,19 +272,40 @@ def create_output_port(parent, frame, ecu_name, prefix=""):
     
     return output_port
 
+
+def get_secoc_int_attribute(frame, attribute_name, define_default):
+    # type: (Frame, str, typing.Any) -> typing.Optional[int]
+    """Resolve an integer SecOC attribute from the frame attribute or the define default.
+
+    Returns None after logging a warning when both are missing, so the caller
+    skips the attribute instead of crashing on int(None) (owner decision,
+    #1107 round 4)."""
+    value = frame.attribute(attribute_name)
+    if value is None:
+        value = define_default
+    if value is None:
+        logger.warning("fibex export: frame %s: no value for SecOC attribute %s "
+                       "(neither frame attribute nor define default present) - skipping it",
+                       frame.name, attribute_name)
+        return None
+    return int(value)
+
+
 def create_secoc_configuration(frame, auth_info_tx_length_def, freshness_value_tx_length_def, data_id_def, freshness_value_length_def, spdu):
-    auth_info_tx_length = int(frame.attribute("SCP_AuthInfoTxLength")) if frame.attribute("SCP_AuthInfoTxLength") is not None else int(auth_info_tx_length_def)
-    freshness_value_tx_length = int(frame.attribute("SCP_FreshnessValueTxLength")) if frame.attribute("SCP_FreshnessValueTxLength") is not None else int(freshness_value_tx_length_def)
+    auth_info_tx_length = get_secoc_int_attribute(frame, "SCP_AuthInfoTxLength", auth_info_tx_length_def)
+    freshness_value_tx_length = get_secoc_int_attribute(frame, "SCP_FreshnessValueTxLength", freshness_value_tx_length_def)
     create_sub_element_fx(spdu, "BYTE-LENGTH", str(frame.size))
     create_sub_element_fx(spdu, "PDU-TYPE", "OTHER")
     manufac_extansion = create_sub_element_te(spdu, "MANUFACTURER-EXTENSION")
     sec_props = create_sub_element_te(manufac_extansion, "SECURITY-PROPERTIES")
     data_id = frame.attribute("SCP_DataId") if frame.attribute("SCP_DataId") else data_id_def
     create_sub_element_te(sec_props, "DATA-ID", data_id)
-    create_sub_element_te(sec_props, "AUTH-INFO-TX-LENGTH", str(auth_info_tx_length))
+    if auth_info_tx_length is not None:
+        create_sub_element_te(sec_props, "AUTH-INFO-TX-LENGTH", str(auth_info_tx_length))
     freshness_value_length = frame.attribute("SCP_FreshnessValueLength") if frame.attribute("SCP_FreshnessValueLength") else freshness_value_length_def
     create_sub_element_te(sec_props, "FRESHNESS-VALUE-LENGTH", str(freshness_value_length))
-    create_sub_element_te(sec_props, "FRESHNESS-VALUE-TX-LENGTH", str(freshness_value_tx_length))
+    if freshness_value_tx_length is not None:
+        create_sub_element_te(sec_props, "FRESHNESS-VALUE-TX-LENGTH", str(freshness_value_tx_length))
     payload_pdu = create_sub_element_te(sec_props, "PAYLOAD-REF")
     payload_pdu.set("ID-REF", "PDU_" + frame.name)
 
@@ -852,9 +873,11 @@ def dump(db, f, **options):
         create_short_name_desc(pdu, "PDU_" + frame.name, frame.comment)
         byte_length = frame.size
         if frame.attribute("SC_Message") and frame.attribute("SC_Message").lower() == "yes":
-            auth_info_tx_length = int(frame.attribute("SCP_AuthInfoTxLength")) if frame.attribute("SCP_AuthInfoTxLength") is not None else int(auth_info_tx_length_def)  # type: ignore[arg-type]  # TODO(#1107): define default can be None here (missing define/default) - pre-existing TypeError crash on export; guard+warning vs. keep crash is Runde-3.5 material, see PR
-            freshness_value_tx_length = int(frame.attribute("SCP_FreshnessValueTxLength")) if frame.attribute("SCP_FreshnessValueTxLength") is not None else int(freshness_value_tx_length_def)  # type: ignore[arg-type]  # TODO(#1107): define default can be None here (missing define/default) - pre-existing TypeError crash on export; guard+warning vs. keep crash is Runde-3.5 material, see PR
-            byte_length = frame.size - ((auth_info_tx_length + freshness_value_tx_length) // 8)
+            auth_info_tx_length = get_secoc_int_attribute(frame, "SCP_AuthInfoTxLength", auth_info_tx_length_def)
+            freshness_value_tx_length = get_secoc_int_attribute(frame, "SCP_FreshnessValueTxLength", freshness_value_tx_length_def)
+            if auth_info_tx_length is not None and freshness_value_tx_length is not None:
+                byte_length = frame.size - ((auth_info_tx_length + freshness_value_tx_length) // 8)
+            # else: get_secoc_int_attribute already logged a warning, skip the SecOC byte-length adjustment
         create_sub_element_fx(pdu, "BYTE-LENGTH", str(byte_length))  # DLC
         if frame.attribute("NmAsrMessage") and frame.attribute("NmAsrMessage").lower() == "yes":
             create_sub_element_fx(pdu, "PDU-TYPE", "NM")
@@ -862,8 +885,6 @@ def dump(db, f, **options):
             create_sub_element_fx(pdu, "PDU-TYPE", "APPLICATION")
 
         if frame.is_multiplexed:
-            mux = create_sub_element_fx(pdu, "MULTIPLEXER")
-
             signals_static = []
             signals_dynamic = {}  # type: typing.Dict[typing.Any, typing.List[Signal]]
             signals_switch = []
@@ -880,10 +901,18 @@ def dump(db, f, **options):
                     signals_static.append(signal)
 
             if len(signals_switch) != 1 or len(signals_dynamic) == 0:
-                print(f"Warning: Frame {frame.name} has an invalid multiplexer or dyn Part! "
-                      f"Switch Signals: {len(signals_switch)} "
-                      f"Dyn Signals: {len(signals_dynamic)} "
-                      f"Static Signals: {len(signals_static)}")
+                # owner decision #1107 round 4: warn and skip the multiplexer export
+                # for this frame instead of continuing with a broken configuration
+                # (an empty signals_switch list is unreachable via the public API:
+                # Frame.is_multiplexed requires at least one multiplexer signal,
+                # which the classification loop above always collects)
+                logger.warning("fibex export: frame %s has an invalid multiplexer configuration "
+                               "(switch signals: %d, dynamic groups: %d, static signals: %d) - "
+                               "skipping multiplexer export for this frame",
+                               frame.name, len(signals_switch), len(signals_dynamic), len(signals_static))
+                continue
+
+            mux = create_sub_element_fx(pdu, "MULTIPLEXER")
 
             # SWITCH
             mux_switch = create_sub_element_fx(mux, "SWITCH")
@@ -912,7 +941,10 @@ def dump(db, f, **options):
             if start_pos >= 0:
                 mux_dynpart = create_sub_element_fx(mux, "DYNAMIC-PART")
                 mux_dynpart.set("ID", "PDU_" + frame.name + "_DYN_PART")
-                create_sub_element_ho(mux_dynpart, "SHORT-NAME", signal.name)
+                # container elements use their ID as SHORT-NAME (file convention,
+                # e.g. PDU/SPDU/static PDU); the previous stale loop variable
+                # named an arbitrary signal (owner decision #1107 round 4)
+                create_sub_element_ho(mux_dynpart, "SHORT-NAME", "PDU_" + frame.name + "_DYN_PART")
 
                 seg_positions = create_sub_element_fx(mux_dynpart, "SEGMENT-POSITIONS")
                 seg_position = create_sub_element_fx(seg_positions, "SEGMENT-POSITION")
@@ -951,7 +983,8 @@ def dump(db, f, **options):
             if start_pos != -1 and end_pos != -1:
                 static_part = create_sub_element_fx(mux, "STATIC-PART")
                 static_part.set("ID", "PDU_" + frame.name + "_STATIC_PART")
-                create_sub_element_ho(static_part, "SHORT-NAME", signal.name)
+                # same ID-as-SHORT-NAME convention as the DYNAMIC-PART above
+                create_sub_element_ho(static_part, "SHORT-NAME", "PDU_" + frame.name + "_STATIC_PART")
                 seg_positions = create_sub_element_fx(static_part, "SEGMENT-POSITIONS")
                 seg_position = create_sub_element_fx(seg_positions, "SEGMENT-POSITION")
                 create_sub_element_fx(seg_position, "BIT-POSITION", str(start_pos))
