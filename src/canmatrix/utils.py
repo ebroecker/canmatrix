@@ -279,6 +279,8 @@ def set_attribute_with_type_conversion(target_obj, col_head, value):
         try:
             if target_type == Decimal and value is None:
                 converted_value = None  # oder ein Standard-Decimal wie Decimal(0)
+            elif target_type == Decimal and isinstance(value, float) and not value.is_integer():
+                converted_value = Decimal(str(value))  # Decimal(0.1) has 55 digits
             else:
                 converted_value = target_type(value)
             setattr(target_obj, col_head_clean, converted_value)

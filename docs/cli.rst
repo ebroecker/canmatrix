@@ -490,6 +490,9 @@ and complete option list is printed by ``canconvert --help``.
   --additionalFrameAttributes
                         append additional frame columns to CSV/XLS(X), for example: is_fd
 
+  XLS(X) files get is_signed, offset, is_float, size and is_fd without these options
+  if they cannot be read correctly otherwise.
+
 
 
 * arxml:

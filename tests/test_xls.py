@@ -3,7 +3,10 @@
 import canmatrix.formats.xls
 import decimal
 
+import openpyxl
 import pytest
+import xlrd
+import xlwt
 
 
 def test_parse_value_name_collumn():
@@ -126,6 +129,158 @@ def test_excel_partial_range(tmp_path, extension, minimum, offset):
 
     signal = canmatrix.formats.loadp(path)[""].frames[0].signals[0]
     assert (signal.min, signal.max, signal.offset) == (minimum, 200, offset)
+
+
+@pytest.mark.parametrize("extension", ["xls", "xlsx"])
+@pytest.mark.parametrize("columns", ["", "is_signed", "offset"])
+@pytest.mark.parametrize("values_in_one_cell", [True, False])
+@pytest.mark.parametrize("attributes", [
+    {"size": 0},
+    {"size": 1, "is_signed": True, "factor": -1, "min": 0, "max": 1},
+    {"size": 1, "is_signed": True, "factor": -1, "min": decimal.Decimal("-0"), "max": 1},
+    {"is_signed": True, "min": -100, "max": 100},
+    {"is_signed": True, "offset": 5},
+    {"is_signed": True, "values": {-1: "error", 1: "ok"}},
+    {"is_signed": False, "offset": -40},
+    {"is_signed": False, "offset": -40, "min": 0, "max": 100},
+    {"is_signed": False, "offset": decimal.Decimal("-67.67"), "min": 0, "max": 0},
+    {"is_signed": False, "size": 64, "offset": -2 ** 63},
+    {"is_signed": False, "size": 32, "is_float": True},
+])
+def test_excel_keeps_scaling(tmp_path, extension, columns, values_in_one_cell, attributes):
+    expected = canmatrix.Signal("Signal", **{"size": 8, **attributes})
+    db = canmatrix.CanMatrix()
+    db.add_frame(canmatrix.Frame("Frame", arbitration_id=0x100, size=8, signals=[expected]))
+    path = str(tmp_path / ("out." + extension))
+    canmatrix.formats.dumpp({"": db}, path, additionalSignalAttributes=columns, xlsValuesInSeperateLines=values_in_one_cell)
+
+    signal = canmatrix.formats.loadp_flat(path).frames[0].signals[0]
+    assert (signal.is_signed, signal.is_float) == (expected.is_signed, expected.is_float)
+    assert str(signal.offset) == str(expected.offset)
+
+
+@pytest.mark.parametrize("extension", ["xls", "xlsx"])
+def test_excel_keeps_frame_size(tmp_path, extension):
+    db = canmatrix.CanMatrix()
+    for number, (size, is_fd) in enumerate([(2, False), (8, False), (8, True), (64, True)]):
+        db.add_frame(canmatrix.Frame("Frame%d" % number, arbitration_id=0x100 + number, size=size, is_fd=is_fd,
+                                     signals=[canmatrix.Signal("Signal", size=8, is_signed=False)]))
+    db.add_frame(canmatrix.Frame("NoSignals", arbitration_id=0x200, size=3))
+    path = str(tmp_path / ("out." + extension))
+    canmatrix.formats.dumpp({"": db}, path)
+
+    loaded = canmatrix.formats.loadp_flat(path)
+    assert [(frame.size, frame.is_fd) for frame in loaded.frames] == [(frame.size, frame.is_fd) for frame in db.frames]
+
+
+def edit_excel(path, edit):
+    """Replace the value of every cell by edit(row, head, value). Row 1 is the first one below the header."""
+    if path.endswith(".xls"):
+        sheet = xlrd.open_workbook(path).sheet_by_index(0)
+        workbook = xlwt.Workbook()
+        new_sheet = workbook.add_sheet("K-Matrix")
+        for row in range(sheet.nrows):
+            for column in range(sheet.ncols):
+                value = sheet.cell(row, column).value
+                new_sheet.write(row, column, edit(row, sheet.cell(0, column).value, value) if row else value)
+    else:
+        workbook = openpyxl.open(path)
+        for cells in workbook.active.iter_rows(min_row=2):
+            for cell in cells:
+                cell.value = edit(cell.row - 1, workbook.active.cell(1, cell.column).value, cell.value)
+    workbook.save(path)
+
+
+@pytest.mark.parametrize("extension", ["xls", "xlsx"])
+def test_excel_empty_additional_cells(tmp_path, extension):
+    db = canmatrix.CanMatrix()
+    db.add_frame(canmatrix.Frame("Frame", arbitration_id=0x100, size=2, signals=[
+        canmatrix.Signal("AddedByHand", size=8, is_signed=False, offset=-40),
+        canmatrix.Signal("Signal", start_bit=8, size=8, is_signed=True, min=0, max=100)]))
+    db.add_frame(canmatrix.Frame("AddedByHand", arbitration_id=0x200, size=8, signals=[
+        canmatrix.Signal("Signal", size=8, is_signed=False, offset=-40)]))
+    db.add_frame(canmatrix.Frame("AddedValue", arbitration_id=0x300, size=8, signals=[
+        canmatrix.Signal("Signal", size=8, is_signed=True, values={-1: "error", 1: "ok"})]))
+    path = str(tmp_path / ("out." + extension))
+    canmatrix.formats.dumpp({"": db}, path, xlsValuesInSeperateLines=False)
+    edit_excel(path, lambda row, head, value: None if row in (1, 3, 4) and head.startswith(("frame.", "signal.")) else value)
+
+    loaded = canmatrix.formats.loadp_flat(path)
+    assert [frame.size for frame in loaded.frames] == [2, 8, 8]
+    assert [(signal.is_signed, signal.offset) for frame in loaded.frames for signal in frame.signals] \
+        == [(False, -40), (True, 0), (False, -40), (True, 0)]
+
+
+@pytest.mark.parametrize("extension", ["xls", "xlsx"])
+def test_excel_edited_additional_cells(tmp_path, extension):
+    db = canmatrix.CanMatrix()
+    db.add_frame(canmatrix.Frame("Frame", arbitration_id=0x100, size=4, signals=[
+        canmatrix.Signal("Signal", size=8, is_signed=True, values={0: "off", 1: "on"}),
+        canmatrix.Signal("Second", start_bit=8, size=8, is_signed=False)]))
+    path = str(tmp_path / ("out." + extension))
+    canmatrix.formats.dumpp({"": db}, path, xlsValuesInSeperateLines=False, additionalFrameAttributes="is_fd")
+    # the first row of a frame or signal counts
+    edited = {"frame.size": 6, "frame.is_fd": True, "signal.offset": 5}
+    edit_excel(path, lambda row, head, value: edited.get(head, value) if row == 1 else value)
+
+    frame = canmatrix.formats.loadp_flat(path).frames[0]
+    assert (frame.size, frame.is_fd, frame.signals[0].offset, frame.signals[1].offset) == (6, True, 5, 0)
+
+
+@pytest.mark.parametrize("extension", ["xls", "xlsx"])
+def test_excel_exports_loaded_matrix(tmp_path, extension):
+    signals = [
+        canmatrix.Signal("NoRangeInSheet", size=8, is_signed=False, min=0, max=1),
+        canmatrix.Signal("OffsetZero", start_bit=8, size=8, is_signed=False, min=-5, max=5),
+        canmatrix.Signal("Signed", start_bit=16, size=8, is_signed=True, min=0, max=100),
+    ]
+    db = canmatrix.CanMatrix()
+    db.add_frame(canmatrix.Frame("Frame", arbitration_id=0x100, size=8, signals=signals))
+    path = str(tmp_path / ("out." + extension))
+    for _ in range(2):
+        canmatrix.formats.dumpp({"": db}, path)
+        db = canmatrix.formats.loadp_flat(path)
+        assert [(signal.is_signed, signal.offset) for signal in db.frames[0].signals] == [(False, 0), (False, 0), (True, 0)]
+
+
+@pytest.mark.parametrize("extension", ["xls", "xlsx"])
+def test_excel_keeps_sign_without_range(tmp_path, extension):
+    db = canmatrix.CanMatrix()
+    db.add_frame(canmatrix.Frame("Frame", arbitration_id=0x100, size=8, signals=[
+        canmatrix.Signal("Signal", size=8, is_signed=True, min=None, max=None)]))
+    path = str(tmp_path / ("out." + extension))
+    canmatrix.formats.dumpp({"": db}, path)
+    assert canmatrix.formats.loadp_flat(path).frames[0].signals[0].is_signed
+
+
+def test_excel_exports_float_range(tmp_path):
+    signal = canmatrix.Signal("Signal", size=8, is_signed=False, offset=-40)
+    signal.min, signal.max = -40.0, 215.0
+    db = canmatrix.CanMatrix()
+    db.add_frame(canmatrix.Frame("Frame", arbitration_id=0x100, size=8, signals=[signal]))
+    canmatrix.formats.dumpp({"": db}, str(tmp_path / "out.xlsx"))
+    assert canmatrix.formats.loadp_flat(str(tmp_path / "out.xlsx")).frames[0].signals[0].offset == -40
+
+
+def test_xlsx_has_only_needed_columns(tmp_path):
+    def additional_columns(frame, values_in_one_cell=True, **attributes):
+        frame.add_signal(canmatrix.Signal("Signal", size=8, **attributes))
+        db = canmatrix.CanMatrix()
+        db.add_frame(frame)
+        path = str(tmp_path / "out.xlsx")
+        canmatrix.formats.dumpp({"": db}, path, xlsValuesInSeperateLines=values_in_one_cell)
+        heads = [cell.value for cell in openpyxl.open(path).active[1]]
+        return heads[heads.index("Function / Increment Unit") + 1:]
+
+    scaling = ["signal.is_signed", "signal.offset"]
+    assert additional_columns(canmatrix.Frame(size=8), is_signed=False, offset=-40) == []
+    assert additional_columns(canmatrix.Frame(size=8), is_signed=False, min=0, max=100) == []
+    assert additional_columns(canmatrix.Frame(size=8), is_signed=True, min=0, max=100) == scaling
+    assert additional_columns(canmatrix.Frame(size=8), is_signed=True, values={1: "on"}) == []
+    assert additional_columns(canmatrix.Frame(size=8), False, is_signed=True, values={1: "on"}) == scaling
+    assert additional_columns(canmatrix.Frame(size=4), is_signed=False) == ["frame.size"]
+    assert additional_columns(canmatrix.Frame(size=64, is_fd=True), is_signed=False) == ["frame.size"]
+    assert additional_columns(canmatrix.Frame(size=64, is_fd=True), is_signed=False, start_bit=504) == []
 
 
 @pytest.mark.parametrize("extension", ["xls", "xlsx"])
