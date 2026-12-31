@@ -40,11 +40,10 @@ from canmatrix._canmatrix import CanMatrix
 from canmatrix.ArbitrationId import ArbitrationId
 from canmatrix.FloatFactory import FloatFactory
 import canmatrix.cancluster
+import canmatrix.formats.xls_common
 
 clusterExporter = 1
 clusterImporter = 1
-
-_Element = lxml.etree._Element
 
 
 def _format_number(number, *, bound=False):
@@ -58,7 +57,7 @@ def _format_number(number, *, bound=False):
 
 
 def create_signal(signal, node_list, type_enums, tag='Signal'):
-    # type: (canmatrix.Signal, typing.Mapping[str, int], typing.Mapping[str, typing.Sequence[str]], str) -> _Element
+    # type: (canmatrix.Signal, typing.Mapping[str, int], typing.Mapping[str, typing.Sequence[str]], str) -> typing.Any
     xml_signal = lxml.etree.Element(
         tag,
         name=signal.name,
@@ -105,15 +104,21 @@ def create_signal(signal, node_list, type_enums, tag='Signal'):
         value.set('slope', _format_number(signal.factor))
     if signal.offset != 0:
         value.set('intercept', _format_number(signal.offset))
+    # A None limit means "not specified" (decision #1107, helper from #1113):
+    # omit the attribute instead of exporting a calculated value; the KCD
+    # reader computes omitted bounds from the raw range itself.
+    min_value, max_value = canmatrix.formats.xls_common.min_max_or_empty(signal)
     # The reader computes a missing bound from the raw range, so only leave
     # out the KCD defaults (min 0, max 1) when that gives the same value.
-    if float(signal.min) != 0 or float(signal.calc_min()) != 0:
-        value.set('min', _format_number(signal.min, bound=True))
+    if min_value != "" and (float(min_value) != 0 or float(signal.calc_min()) != 0):
+        value.set('min', _format_number(min_value, bound=True))
     # Keep omitting an unspecified [0, 0] range, but preserve an explicit
-    # upper bound of zero when the range starts below zero.
-    if ((float(signal.max) != 0 or float(signal.min) < 0)
-            and (float(signal.max) != 1 or float(signal.calc_max()) != 1)):
-        value.set('max', _format_number(signal.max, bound=True))
+    # upper bound of zero when the range starts below zero; with an
+    # unspecified min the explicit zero upper bound is preserved (owner
+    # decision, #1107 round 2).
+    if (max_value != "" and (float(max_value) != 0 or min_value == "" or float(min_value) < 0)
+            and (float(max_value) != 1 or float(signal.calc_max()) != 1)):
+        value.set('max', _format_number(max_value, bound=True))
     if len(signal.unit) > 0:
         value.set('unit', signal.unit)
 
@@ -152,7 +157,7 @@ def dump(dbs, f, **_options):
             signal_type_enums[typename] = enum_literals
 
     # create XML
-    root = lxml.etree.Element('NetworkDefinition')  # type: _Element
+    root = lxml.etree.Element('NetworkDefinition')  # type: typing.Any
     root.set("xmlns", "http://kayak.2codeornot2code.org/1.0")
     ns_xsi = "{http://www.w3.org/2001/XMLSchema-instance}"
     root.set(ns_xsi + "schemaLocation", "Definition.xsd")
@@ -256,7 +261,7 @@ def dump(dbs, f, **_options):
 
 
 def parse_signal(signal, mux, namespace, nodelist, float_factory):
-    # type: (_Element, typing.Any, str, typing.Dict[str, str], typing.Callable) -> canmatrix.Signal
+    # type: (typing.Any, typing.Any, str, typing.Dict[str, str], typing.Callable) -> canmatrix.Signal
     start_bit = 0
     if 'offset' in signal.attrib:
         start_bit = int(signal.get('offset'))

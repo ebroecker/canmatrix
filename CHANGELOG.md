@@ -12,6 +12,7 @@
 - csv/xls/dbf export of a signal whose `min`/`max` is explicitly `None` no longer crashes with `TypeError`: the range/min/max cells are exported empty (no fallback to calculated values), and the dbf start-value export skips such signals via `utils.start_value_is_exported()` (#1107, decision from #1112).
 - `CsvRow.to_csv()`/`__str__` (csv export) no longer crash on rows with non-string cells (e.g. int cells from `xls_common.get_signal()`); cells are converted with `str()` (#1107).
 - dbf import no longer crashes with `AttributeError` on inconsistent entries (description/attribute blocks referring to unknown frames, ECUs or signals, or malformed description lines); it logs a warning and skips the entry instead (#1107).
+- kcd and xlsx export of a signal whose `min`/`max` is explicitly `None` no longer crashes with `TypeError`: the bounds are omitted/empty (no fallback to calculated values), consistent with the csv/xls/dbf decision from #1113; in kcd an explicitly set `max` of 0 is preserved even when `min` is unspecified (#1107).
 
 ## 1.4.0
 
