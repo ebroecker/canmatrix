@@ -742,8 +742,10 @@ def _create_signal_to_pdu_mapping(parent, signal, signal_paths, ar_version, star
 
 
 def _write_plain_multiplex_pdu(elements, frame, plan, top_level, name, signals,
-                               signal_paths, ar_version):
+                               signal_paths, ar_version, cycle_time=0):
     pdu = _create_pdu_shell(elements, name, top_level["length"], ar_version)
+    if cycle_time:
+        _create_cyclic_timing(pdu, cycle_time, ar_version)
     mappings = create_sub_element(
         pdu, 'SIGNAL-TO-PDU-MAPPINGS' if ar_version[0] == "3" else 'I-SIGNAL-TO-PDU-MAPPINGS')
     for signal in signals:
@@ -752,7 +754,7 @@ def _write_plain_multiplex_pdu(elements, frame, plan, top_level, name, signals,
 
 
 def _write_multiplexed_pdu(elements, frame, plan, top_level, selector, name, static_signals,
-                           signal_paths, ar_version):
+                           signal_paths, ar_version, cycle_time=0):
     pdu = _create_pdu_shell(elements, name, top_level["length"], ar_version, multiplexed=True)
     selector_alternatives = plan["alternatives"].get(selector.name, [])
     if selector_alternatives:
@@ -794,7 +796,8 @@ def _write_multiplexed_pdu(elements, frame, plan, top_level, selector, name, sta
     if all_static_signals:
         static_name = _new_multiplex_pdu_name(frame, plan, "Static")
         _write_plain_multiplex_pdu(
-            elements, frame, plan, top_level, static_name, all_static_signals, signal_paths, ar_version)
+            elements, frame, plan, top_level, static_name, all_static_signals, signal_paths, ar_version,
+            cycle_time=cycle_time)
         static_parts = create_sub_element(pdu, 'STATIC-PARTS')
         static_part = create_sub_element(static_parts, 'STATIC-PART')
         create_sub_element(
@@ -809,11 +812,12 @@ def _write_multiplex_frame_pdus(elements, frame, plan, signal_paths, ar_version)
         if top_level["selector"] is None:
             _write_plain_multiplex_pdu(
                 elements, frame, plan, top_level, top_level["name"], top_level["signals"],
-                signal_paths, ar_version)
+                signal_paths, ar_version, cycle_time=frame.effective_cycle_time)
         else:
             _write_multiplexed_pdu(
                 elements, frame, plan, top_level, top_level["selector"], top_level["name"],
-                top_level["static_signals"], signal_paths, ar_version)
+                top_level["static_signals"], signal_paths, ar_version,
+                cycle_time=frame.effective_cycle_time)
 
 
 def _multiplex_pdu_dest(top_level, ar_version):
@@ -2576,6 +2580,31 @@ def get_frame_from_container_ipdu(pdu, target_frame, ea, float_factory, headers_
         target_frame.add_pdu(target_pdu)
 
 
+def _get_timing_specification(pdu, ea, float_factory):
+    """Get the timing of a PDU.
+
+    A multiplexed PDU has no timing in AUTOSAR 4, only the PDUs of its static and dynamic parts have one.
+    The frame is sent as often as the fastest of them."""
+    for tag in ("I-PDU-TIMING-SPECIFICATION", "I-PDU-TIMING-SPECIFICATIONS"):  # AR 3, AR 4
+        timing_spec = ea.get_child(pdu, tag)
+        if timing_spec is not None:
+            return timing_spec
+    if pdu is None or "MULTIPLEXED-I-PDU" not in pdu.tag:
+        return None
+
+    def cycle_time(timing_spec):
+        cyclic_timing = ea.get_child(timing_spec, "CYCLIC-TIMING")
+        for tag in ("REPEATING-TIME", "TIME-PERIOD"):
+            value = ea.get_child(ea.get_child(cyclic_timing, tag), "VALUE")
+            if value is not None:
+                return float_factory(value.text)
+        return float("inf")
+
+    parts = ea.findall("STATIC-PART", pdu) + ea.findall("DYNAMIC-PART-ALTERNATIVE", pdu)
+    timing_specs = [_get_timing_specification(ea.follow_ref(part, "I-PDU-REF"), ea, float_factory) for part in parts]
+    return min((spec for spec in timing_specs if spec is not None), key=cycle_time, default=None)
+
+
 def store_frame_timings(target_frame, cyclic_timing, event_timing, minimum_delay, repeats, starting_time, time_offset,
                         repeating_time, ea, time_period, float_factory):
     if cyclic_timing is not None and event_timing is not None:
@@ -2724,9 +2753,7 @@ def get_frame(frame_triggering, ea, multiplex_translation, float_factory, header
 
     set_frame_trigger_attributes_to_frame(frame_triggering, new_frame)
 
-    timing_spec = ea.get_child(pdu, "I-PDU-TIMING-SPECIFICATION")  # AR 3
-    if timing_spec is None:
-        timing_spec = ea.get_child(pdu, "I-PDU-TIMING-SPECIFICATIONS")  # AR 4
+    timing_spec = _get_timing_specification(pdu, ea, float_factory)
 
     cyclic_timing = ea.get_child(timing_spec, "CYCLIC-TIMING")
     repeating_time = ea.get_child(cyclic_timing, "REPEATING-TIME")
