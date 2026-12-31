@@ -49,6 +49,10 @@ from canmatrix.exceptions import (
 )
 from canmatrix.types import RawValue
 
+if typing.TYPE_CHECKING:
+    from canmatrix._canmatrix import CanMatrix
+    from canmatrix.Endpoint import Endpoint
+
 @attr.s(eq=False)
 class Frame(object):
     """
@@ -71,8 +75,9 @@ class Frame(object):
     """
 
     name = attr.ib(default="")  # type: str
-    # mypy Unsupported converter:
-    arbitration_id = attr.ib(converter=arbitration_id_converter, default=0)  # type: ArbitrationId
+    # default is int and converted to ArbitrationId by arbitration_id_converter at runtime;
+    # the cast only satisfies mypy, which checks the default against the annotated type
+    arbitration_id: ArbitrationId = attr.ib(converter=arbitration_id_converter, default=typing.cast(ArbitrationId, 0))
     size = attr.ib(default=0)  # type: int
     transmitters = attr.ib(factory=list)  # type: typing.MutableSequence[str]
     # extended = attr.ib(default=False)  # type: bool
@@ -95,13 +100,13 @@ class Frame(object):
     # ('cycleTime', '_cycleTime', int, None),
     # ('sendType', '_sendType', str, None),
 
-    pdus = attr.ib(factory=list)  # type: typing.MutableSequence[CanMatrix.Pdu]
+    pdus = attr.ib(factory=list)  # type: typing.MutableSequence[Pdu]
     pdu_name = attr.ib(default="")  # type: str
 
     header_id = attr.ib(default=None)  # type: int
     endpoints = attr.ib(default=None)  # type: typing.MutableSequence[Endpoint]
 
-    secOC_properties = attr.ib(default=None)  # type:  Optional[AutosarSecOCProperties]
+    secOC_properties = attr.ib(default=None)  # type:  typing.Optional[AutosarSecOCProperties]
 
     @property
     def is_multiplexed(self):  # type: () -> bool
@@ -263,7 +268,7 @@ class Frame(object):
         return None
 
     def add_pdu(self, pdu):
-        # type: (Pdu.Pdu) -> Pdu.Pdu
+        # type: (Pdu) -> Pdu
         """
         Add Pdu to Frame.
 
@@ -274,7 +279,7 @@ class Frame(object):
         return self.pdus[len(self.pdus) - 1]
 
     def pdu_by_name(self, name):
-        # type: (str) -> typing.Union[Pdu.Pdu, None]
+        # type: (str) -> typing.Union[Pdu, None]
         """Get PDU.
 
         :param str name: PDU name
@@ -785,7 +790,7 @@ class Frame(object):
 
     @staticmethod
     def bitstring_to_signal_list(signals, big, little, size):
-        # type: (typing.Sequence[Signal.Signal], str, str, int) -> typing.Sequence[RawValue.RawValue]
+        # type: (typing.Sequence[Signal], str, str, int) -> typing.Sequence[RawValue]
         """Return OrderedDictionary with Signal Name: object decodedSignal (flat / without support for multiplexed frames)
 
         :param signals: Iterable of signals (class signal) to decode from frame.
@@ -814,7 +819,7 @@ class Frame(object):
     def unpack(self, data: bytes,
                allow_truncated: bool = False,
                allow_exceeded: bool = False,
-               ) -> typing.Mapping[str, DecodedSignal]:
+               ) -> typing.Mapping[str, typing.Any]:
         """Return OrderedDictionary with Signal Name: object decodedSignal (flat / without support for multiplexed frames)
         decodes every signal in signal-list.
 
@@ -874,7 +879,7 @@ class Frame(object):
             header_size = _header_id_signal_size + _header_dlc_signal_size
             little, big = self.bytes_to_bitstrings(data)
             size = self.size * 8
-            return_dict = dict({"pdus": []})
+            return_dict: dict[str, typing.Any] = dict({"pdus": []})
             # decode signal which are not in PDUs
             signals = [s for s in self.signals if s not in header_signals]
             if signals:
@@ -895,8 +900,8 @@ class Frame(object):
                         header_size
                     )
                     offset += header_size
-                    pdu_id = unpacked[0]
-                    pdu_dlc = unpacked[1]
+                    pdu_id = typing.cast(int, unpacked[0])
+                    pdu_dlc = typing.cast(int, unpacked[1])
                     for s, v in zip(header_signals, unpacked):
                         if s.name not in return_dict:
                             return_dict[s.name] = []

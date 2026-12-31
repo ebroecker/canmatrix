@@ -46,12 +46,12 @@ import canmatrix.types
 import canmatrix.utils
 import canmatrix.exceptions
 
-import canmatrix.Ecu as Ecu
-import canmatrix.Signal as Signal
+from canmatrix.Ecu import Ecu
+from canmatrix.Signal import Signal
 import canmatrix.SignalGroup as SignalGroup
 import canmatrix.DecodedSignal as DecodedSignal
-import canmatrix.ArbitrationId as ArbitrationId
-import canmatrix.Frame as Frame
+from canmatrix.ArbitrationId import ArbitrationId
+from canmatrix.Frame import Frame
 from canmatrix.Define import Define
 
 if sys.version_info < (3, 8):
@@ -320,7 +320,7 @@ class CanMatrix(object):
                 return test
         return None
 
-    def frame_by_header_id(self, header_id):  # type: (HeaderId) -> typing.Union[Frame, None]
+    def frame_by_header_id(self, header_id):  # type: (int) -> typing.Union[Frame, None]
         """Get Frame by its Header id.
 
         :param HeaderId header_id: Header id as canmatrix.header_id
@@ -332,13 +332,13 @@ class CanMatrix(object):
         return None
 
     @staticmethod
-    def _frame_id_cache_key(frame):  # type: (Frame.Frame) -> typing.Tuple[int, typing.Optional[bool]]
+    def _frame_id_cache_key(frame):  # type: (Frame) -> typing.Tuple[int, typing.Optional[bool]]
         """Return cache key for frames_dict_id, distinguishing header_id and standard/extended CAN IDs."""
         if frame.header_id is not None:
             return (frame.header_id, None)
         return (frame.arbitration_id.id, frame.arbitration_id.extended)
 
-    def _remove_frame_from_caches(self, frame):  # type: (Frame.Frame) -> None
+    def _remove_frame_from_caches(self, frame):  # type: (Frame) -> None
         self._frames_dict_id_extend = {}
         if self.frames_dict_name.get(frame.name) is frame:
             del self.frames_dict_name[frame.name]
@@ -350,14 +350,14 @@ class CanMatrix(object):
         self,
         id: int,
         extended: typing.Optional[bool] = None,
-    ) -> typing.Union[Frame.Frame, None]:
+    ) -> typing.Union[Frame, None]:
         """Get Frame by id.
 
         :param int id: Frame id to search for
         :param bool or None extended: Optional extended-id filter; when None, prefers header_id then standard then extended
         :rtype: Frame or None
         """
-        candidate_keys = (
+        candidate_keys: typing.List[typing.Tuple[int, typing.Optional[bool]]] = (
             [(id, extended)]
             if extended is not None
             else [(id, None), (id, False), (id, True)]
@@ -387,7 +387,7 @@ class CanMatrix(object):
         for test in self.frames:
             if not test.arbitration_id.extended:
                 continue
-            if test.arbitration_id.pgn == ArbitrationId.ArbitrationId.from_pgn(pgn).pgn:
+            if test.arbitration_id.pgn == ArbitrationId.from_pgn(pgn).pgn:
                 # canmatrix.ArbitrationId.from_pgn(pgn).pgn instead
                 # of just pgn is needed to do the pf >= 240 check
                 return test
@@ -473,7 +473,7 @@ class CanMatrix(object):
 
         :param Frame or str frame_or_name: Frame instance or frame name
         """
-        frame = frame_or_name if isinstance(frame_or_name, Frame.Frame) else self.frame_by_name(frame_or_name)
+        frame = frame_or_name if isinstance(frame_or_name, Frame) else self.frame_by_name(frame_or_name)
         if frame:
             self.frames.remove(frame)
             self._remove_frame_from_caches(frame)
@@ -547,7 +547,7 @@ class CanMatrix(object):
         :param str or Ecu ecu_or_name: old name or ECU instance
         :param str new_name: new name
         """
-        ecu = ecu_or_name if isinstance(ecu_or_name, Ecu.Ecu) else self.ecu_by_name(ecu_or_name)
+        ecu = ecu_or_name if isinstance(ecu_or_name, Ecu) else self.ecu_by_name(ecu_or_name)
         if ecu is None:
             return
         old_name = ecu.name
@@ -579,7 +579,7 @@ class CanMatrix(object):
 
         :param str or Ecu ecu_or_glob: ECU instance or glob pattern to remove from list
         """
-        ecu_list = [ecu_or_glob] if isinstance(ecu_or_glob, Ecu.Ecu) else self.glob_ecus(ecu_or_glob)
+        ecu_list = [ecu_or_glob] if isinstance(ecu_or_glob, Ecu) else self.glob_ecus(ecu_or_glob)
 
         for ecu in ecu_list:
             if ecu in self.ecus:
@@ -595,11 +595,11 @@ class CanMatrix(object):
         """Check all Frames and add unknown ECUs to the Matrix ECU list."""
         for frame in self.frames:
             for transmit_ecu in frame.transmitters:
-                self.add_ecu(Ecu.Ecu(transmit_ecu))
+                self.add_ecu(Ecu(transmit_ecu))
             frame.update_receiver()
             for signal in frame.signals:
                 for receive_ecu in signal.receivers:
-                    self.add_ecu(Ecu.Ecu(receive_ecu))
+                    self.add_ecu(Ecu(receive_ecu))
 
     def rename_frame(self, frame_or_name, new_name):  # type: (typing.Union[Frame,str], str) -> None
         """Rename Frame.
@@ -607,7 +607,7 @@ class CanMatrix(object):
         :param Frame or str frame_or_name: Old Frame instance or name or part of the name with '*' at the beginning or the end.
         :param str new_name: new Frame name, suffix or prefix
         """
-        old_name = frame_or_name.name if isinstance(frame_or_name, Frame.Frame) else frame_or_name
+        old_name = frame_or_name.name if isinstance(frame_or_name, Frame) else frame_or_name
         for frame in self.frames:
             prev_name = frame.name
             if old_name.endswith('*'):
@@ -639,7 +639,7 @@ class CanMatrix(object):
         :param Signal or str signal_or_name: Old Signal instance or name or part of the name with '*' at the beginning or the end.
         :param str new_name: new Signal name, suffix or prefix
         """
-        old_name = signal_or_name.name if isinstance(signal_or_name, Signal.Signal) else signal_or_name
+        old_name = signal_or_name.name if isinstance(signal_or_name, Signal) else signal_or_name
         for frame in self.frames:
             names_before = [signal.name for signal in frame.signals]
             if old_name[-1] == '*':
@@ -669,7 +669,7 @@ class CanMatrix(object):
         """Delete Signal from Matrix and all Frames.
 
         :param Signal or str signal: Signal instance or glob pattern to be deleted"""
-        if isinstance(signal, Signal.Signal):
+        if isinstance(signal, Signal):
             for frame in self.frames:
                 if signal in frame.signals:
                     frame.del_signal(signal)
@@ -749,7 +749,7 @@ class CanMatrix(object):
                 copyResult = canmatrix.copy.copy_frame(frame.arbitration_id, dbTemp, self)
                 if copyResult is False:
                     logger.error(
-                        "ID Conflict, could not copy/merge frame " + frame.name + "  %xh " % frame.arbitration_id.id + self.frame_by_id(frame.arbitration_id).name
+                        "ID Conflict, could not copy/merge frame " + frame.name + "  %xh " % frame.arbitration_id.id + self.frame_by_id(frame.arbitration_id).name  # type: ignore[union-attr]  # TODO(#1094): frame_by_id() may return None here - intended behavior unclear, see PR
                     )
             for envVar in dbTemp.env_vars:
                 if envVar not in self.env_vars:
@@ -796,7 +796,7 @@ class CanMatrix(object):
         :param pycan_msg: python-can message
         :return: OrderedDictionary
         """
-        canmatrix_arbitration_id = ArbitrationId.ArbitrationId(pycan_msg.arbitration_id, extended=pycan_msg.is_extended_id)
+        canmatrix_arbitration_id = ArbitrationId(pycan_msg.arbitration_id, extended=pycan_msg.is_extended_id)
         return self.decode(canmatrix_arbitration_id, pycan_msg.data)
 
     def decode(self, frame_id, data):  # type: (ArbitrationId, bytes) -> typing.Mapping[str, typing.Any]
@@ -808,7 +808,7 @@ class CanMatrix(object):
         :return: OrderedDictionary
         """
         if not self.contains_j1939:
-            return self.frame_by_id(frame_id).decode(data)
+            return self.frame_by_id(frame_id).decode(data)  # type: ignore[union-attr]  # TODO(#1094): frame_by_id() may return None here - intended behavior unclear, see PR
         else:
             frame = self.frame_by_id(frame_id)
             if frame is None and frame_id.extended:

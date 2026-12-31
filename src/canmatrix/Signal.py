@@ -35,6 +35,9 @@ import canmatrix.exceptions
 from canmatrix.utils import normalize_value_table
 from canmatrix.FloatFactory import FloatFactory
 
+if typing.TYPE_CHECKING:
+    from canmatrix._canmatrix import CanMatrix
+
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +59,7 @@ class MultiplexerCondition(object):
     """One parent selector and the raw values which activate a signal."""
 
     parent = attr.ib(default="")  # type: str
-    value_ranges = attr.ib(converter=_normalize_multiplexer_ranges, factory=list)
+    value_ranges = attr.ib(converter=_normalize_multiplexer_ranges, factory=list)  # type: typing.MutableSequence[typing.MutableSequence[int]]
 
     def matches(self, raw_value):
         if raw_value is None:
@@ -171,7 +174,7 @@ class Signal(object):
 
     cycle_time = attr.ib(default=0)  # type: int
     initial_value = attr.ib(converter=_convert_initial_value)  # type: canmatrix.types.PhysicalValue
-    scale_ranges = attr.ib(factory=list)
+    scale_ranges = attr.ib(factory=list)  # type: typing.MutableSequence[typing.Any]
     min = attr.ib(converter=_convert_optional_float)  # type: canmatrix.types.OptionalPhysicalValue
 
     short_name = attr.ib(default="")  # type: str
@@ -280,7 +283,7 @@ class Signal(object):
         return mux_value == self.mux_val
 
     def attribute(self, attributeName, db=None, default=None):
-        # type: (str, CanMatrix, typing.Any) -> typing.Any
+        # type: (str, typing.Optional[CanMatrix], typing.Any) -> typing.Any
         """Get any Signal attribute by its name.
 
         :param str attributeName: attribute name, can be mandatory (ex: start_bit, size) or optional (customer) attribute.
@@ -505,7 +508,7 @@ class Signal(object):
 
         if decode_to_str:
             try:
-                return self.values[value]
+                return self.values[typing.cast(int, value)]
             except KeyError:
                 pass
 
