@@ -420,6 +420,7 @@ def load(file, **options):
     # initialize:
     frame_id = None
     signal_name = ""
+    has_range = False
     signal_length = 8
     new_frame = None  # type: typing.Optional[canmatrix.Frame]
     frame_values = {}  # type: typing.Dict[str, typing.Any]
@@ -486,6 +487,7 @@ def load(file, **options):
         # new signal detected
         if get_if_possible(row, 'Signal Name') != signal_name:
             receiver = []  # type: typing.List[str]
+            has_range = False
             signal_values = {}
             start_byte = int(get_if_possible(row, 'Signal Byte No.', "0")) - byte_base
             start_bit = int(get_if_possible(row, 'Signal Bit No.', "0"))
@@ -589,6 +591,7 @@ def load(file, **options):
             try:
                 canmatrix.formats.xls_common.set_range(
                     new_signal, new_signal.float_factory(mini), new_signal.float_factory(maxi), signal_values)
+                has_range = True
             except ValueError:
                 new_signal.offset = 0
                 new_signal.min = None
@@ -598,8 +601,6 @@ def load(file, **options):
             if value is not None and value.strip():
                 value_int = int(float(value))
                 new_signal.add_values(value_int, value_name)
-            maxi = pow(2, signal_length) - 1
-            new_signal.max = float(maxi)
         else:
             new_signal.offset = 0
             new_signal.min = None
@@ -608,6 +609,8 @@ def load(file, **options):
         for col_head, additional_value in signal_values.items(): # todo explain this possibly dangerous code with eval
             if col_head.startswith("signal."):
                 canmatrix.utils.set_attribute_with_type_conversion(new_signal, col_head, additional_value)
+        if len(value_name) > 0 and not has_range and ".." not in value_name:
+            canmatrix.formats.xls_common.set_full_range(new_signal, signal_values)
 
     # dlc-estimation / dlc is not in xls, thus calculate a minimum-dlc:
     for frame in db.frames:

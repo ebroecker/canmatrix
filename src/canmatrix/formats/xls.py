@@ -423,6 +423,7 @@ def load(file, **options):
     # initialize:
     frame_id = None
     signal_name = ""
+    has_range = False
     new_frame = None
     frame_values = {}  # type: typing.Dict[str, typing.Any]
     signal_values = {}  # type: typing.Dict[str, typing.Any]
@@ -484,6 +485,7 @@ def load(file, **options):
                 and len(sh.cell(row_num, index['signalName']).value) > 0:
             # new Signal
             receiver = []
+            has_range = False
             signal_values = {}
             start_byte = int(sh.cell(row_num, index['startbyte']).value) - byte_base
             start_bit = int(sh.cell(row_num, index['startbit']).value)
@@ -589,6 +591,9 @@ def load(file, **options):
         (mini, maxi, offset, value_table) = parse_value_name_column(value_name, value, new_signal.size, float_factory)
         if ".." in value_name:
             canmatrix.formats.xls_common.set_range(new_signal, mini, maxi, signal_values)
+            has_range = True
+        elif not has_range:
+            canmatrix.formats.xls_common.set_full_range(new_signal, signal_values)
         if new_signal.min is None:
             new_signal.min = mini
         if new_signal.max is None:
