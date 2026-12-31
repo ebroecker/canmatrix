@@ -161,19 +161,26 @@ def to_dict(db, export_all=False, native_types=False, motorola_bit_format="lsb",
                 values = {key: signal.values[key] for key in signal.values}
                 start_bit = _start_bit(signal, motorola_bit_format)
 
+                # None bounds mean "not specified": omitted from native_types exports
+                # (no float(None) crash); legacy non-native exports keep the historical
+                # 'None' string (owner decision, #1119 round 5.5, cf. #1113)
+                bounds = {}  # type: typing.Dict[str, typing.Any]
+                if signal.min is not None:
+                    bounds["min"] = number_converter(signal.min)
+                elif not native_types:
+                    bounds["min"] = str(signal.min)
+                if signal.max is not None:
+                    bounds["max"] = number_converter(signal.max)
+                elif not native_types:
+                    bounds["max"] = str(signal.max)
+
                 symbolic_signal = {
                     "name": signal.name,
                     "start_bit": start_bit,
                     "bit_length": signal.size,
                     "factor": number_converter(signal.factor),
                     "offset": number_converter(signal.offset),
-                    # TODO(#1107): with native_types=True (number_converter is float),
-                    # an explicit None min/max crashes here with TypeError (reproduced:
-                    # to_dict(export_all=True, native_types=True) on a signal with
-                    # min=None) -- export semantics for unset bounds pending owner
-                    # decision, see PR text (cf. the #1113 min/max decision).
-                    "min": number_converter(signal.min),  # type: ignore[arg-type]
-                    "max": number_converter(signal.max),  # type: ignore[arg-type]
+                    **bounds,
                     "is_big_endian": signal.is_little_endian is False,
                     "is_signed": signal.is_signed,
                     "is_float": signal.is_float,
@@ -315,11 +322,20 @@ def from_dict(data, **_options):
                     offset=_exact(signal.get("offset", 0))
                 )
 
+                # the legacy non-native export writes unset bounds as the string
+                # 'None' (deliberate Altbau, see to_dict); read it back as unset
+                # instead of leaving the construction-time calculated defaults
                 if signal.get("min") is not None:
-                    new_signal.min = new_signal.float_factory(_exact(signal["min"]))
+                    if signal.get("min") == "None":
+                        new_signal.min = None
+                    else:
+                        new_signal.min = new_signal.float_factory(_exact(signal["min"]))
 
                 if signal.get("max") is not None:
-                    new_signal.max = new_signal.float_factory(_exact(signal["max"]))
+                    if signal.get("max") == "None":
+                        new_signal.max = None
+                    else:
+                        new_signal.max = new_signal.float_factory(_exact(signal["max"]))
 
                 if signal.get("unit", False):
                     new_signal.unit = signal["unit"]

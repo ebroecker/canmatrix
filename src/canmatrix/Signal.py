@@ -468,7 +468,7 @@ class Signal(object):
         """
         if value is None:
             value = self.initial_value
-            if not (self.min <= value <= self.max):
+            if self.min is not None and self.max is not None and not (self.min <= value <= self.max):
                 value = self.min
 
         if isinstance(value, str) and self.values:
@@ -483,7 +483,7 @@ class Signal(object):
             raise e
 
         # if not (0 <= value <= 10):
-        if not (self.min <= value <= self.max):
+        if self.min is not None and self.max is not None and not (self.min <= value <= self.max):
             logger.warning(
                 "Signal {}: Value {} is not valid for {}. Min={} and Max={}".format(
                     self.name, value, self, self.min, self.max)

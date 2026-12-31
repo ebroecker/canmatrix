@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 import io
+import json
+import logging
 import time
 import textwrap
 import string
@@ -1381,3 +1383,150 @@ def test_signals_of_an_unreadable_frame_are_not_added_to_the_previous_frame(bad_
 
     assert [frame.name for frame in matrix.frames] == ["Good"]
     assert [signal.name for signal in matrix.frames[0].signals] == ["GoodSig"]
+
+
+def test_sig_group_id_imported_as_int():
+    """SIG_GROUP_ group id is stored as int (owner decision, #1119 round 5.5).
+
+    Matches the Frame.add_signal_group annotation and all other importers.
+    The dbc export writes str(id) either way, so the dbc roundtrip is unchanged.
+    """
+    dbc = io.BytesIO(textwrap.dedent(u'''\
+    BO_ 100 testFrame: 8 Vector__XXX
+     SG_ s1: 0|8@1+ (1,0) [0|255] "" Vector__XXX
+     SG_ s2: 8|8@1+ (1,0) [0|255] "" Vector__XXX
+    SIG_GROUP_ 100 group1 5 : s1 s2;
+    ''').encode('utf-8'))
+
+    matrix = canmatrix.formats.dbc.load(dbc)
+    group = matrix.frames[0].signalGroups[0]
+    assert group.name == "group1"
+    assert group.id == 5
+    assert isinstance(group.id, int)
+    assert [s.name for s in group.signals] == ["s1", "s2"]
+
+    # dbc roundtrip: the export writes str(id), the reload yields the same int id
+    outdbc = io.BytesIO()
+    canmatrix.formats.dump(matrix, outdbc, "dbc")
+    assert b"SIG_GROUP_ 100 group1 5 : s1 s2;" in outdbc.getvalue()
+    reloaded = canmatrix.formats.dbc.load(io.BytesIO(outdbc.getvalue()))
+    assert reloaded.frames[0].signalGroups[0].id == 5
+    assert isinstance(reloaded.frames[0].signalGroups[0].id, int)
+
+
+def test_sig_group_id_type_change_in_json_export():
+    """Documented type change: the json export shows the group id as int, not str.
+
+    Before the #1119 round 5.5 decision a dbc import stored the id as str, so
+    json/yaml exports wrote "5"; they now write 5, consistent with all other
+    importers and the Frame.add_signal_group annotation.
+    """
+    dbc = io.BytesIO(textwrap.dedent(u'''\
+    BO_ 100 testFrame: 8 Vector__XXX
+     SG_ s1: 0|8@1+ (1,0) [0|255] "" Vector__XXX
+    SIG_GROUP_ 100 group1 5 : s1;
+    ''').encode('utf-8'))
+    matrix = canmatrix.formats.dbc.load(dbc)
+
+    out_file = io.BytesIO()
+    canmatrix.formats.dump(matrix, out_file, "json", jsonExportAll=True)
+    data = json.loads(out_file.getvalue().decode("utf-8"))
+    group = data["messages"][0]["signal_groups"][0]
+    assert group["name"] == "group1"
+    assert group["id"] == 5
+    assert isinstance(group["id"], int)
+
+
+def test_dbc_export_without_min_max_limits_writes_zero_bounds_and_warns(caplog):
+    """dbc export of None-limit signals: no crash, [0|0] bounds, one warning.
+
+    dbc mandates numeric [min|max] in every SG_ line; per the owner decision
+    (#1119 round 5.5, point 3) an unset bound is exported as 0 and the import
+    maps [0|0] back to None. Before this fix the export crashed (phys2raw()
+    in the GenSigStartValue check, then format_float(None) in the SG_ line).
+    Such signals still get no start value export (#1113 decision).
+    """
+    matrix = CanMatrix()
+    frame = Frame(name="test_frame", size=8, arbitration_id=10)
+    frame.add_signal(Signal(name="no_limits", size=8, min=None, max=None))
+    frame.add_signal(Signal(name="limited", size=8, min=0, max=100))
+    matrix.add_frame(frame)
+
+    with caplog.at_level(logging.WARNING):
+        out = io.BytesIO()
+        canmatrix.formats.dump(matrix, out, "dbc")
+
+    # one summarized warning naming the affected signal
+    assert "without min/max limits" in caplog.text
+    assert "no_limits" in caplog.text
+    # the export completed and contains both signals
+    assert b"no_limits" in out.getvalue()
+    assert b"limited" in out.getvalue()
+    # the None-limit signal was exported with [0|0], the limited one unchanged
+    sg_lines = [l for l in out.getvalue().decode("utf-8").splitlines() if l.strip().startswith("SG_")]
+    no_limits_line = [l for l in sg_lines if "no_limits" in l][0]
+    limited_line = [l for l in sg_lines if "limited" in l][0]
+    assert "[0|0]" in no_limits_line
+    assert "[0|100]" in limited_line
+    # no start value export was produced (None-limit signals are skipped per the
+    # #1113 decision; dump() works on a deepcopy, so assert on the output bytes)
+    assert b"GenSigStartValue" not in out.getvalue()
+
+
+def test_dbc_import_zero_bounds_become_none():
+    """Import maps the dbc [0|0] bounds convention back to unset (None) limits."""
+    dbc = io.BytesIO(textwrap.dedent(u'''\
+    BO_ 10 test_frame: 8 TEST_ECU
+     SG_ no_limits : 0|8@1+ (1,0) [0|0] "" TEST_ECU
+     SG_ limited : 8|8@1+ (1,0) [0|100] "" TEST_ECU
+     SG_ negative : 16|8@1+ (1,0) [-5|5] "" TEST_ECU
+    ''').encode("utf-8"))
+
+    matrix = canmatrix.formats.dbc.load(dbc)
+    signals = {s.name: s for s in matrix.frames[0].signals}
+
+    assert signals["no_limits"].min is None
+    assert signals["no_limits"].max is None
+    # regression: real bounds are imported unchanged
+    assert signals["limited"].min == 0
+    assert signals["limited"].max == 100
+    assert signals["negative"].min == -5
+    assert signals["negative"].max == 5
+
+
+def test_dbc_none_limits_roundtrip():
+    """Roundtrip: None limits -> export [0|0] -> import None again."""
+    matrix = CanMatrix()
+    frame = Frame(name="test_frame", size=8, arbitration_id=10)
+    frame.add_signal(Signal(name="no_limits", size=8, min=None, max=None))
+    frame.add_signal(Signal(name="limited", size=8, min=0, max=100))
+    matrix.add_frame(frame)
+
+    out = io.BytesIO()
+    canmatrix.formats.dump(matrix, out, "dbc")
+    out.seek(0)
+    reimported = canmatrix.formats.dbc.load(out)
+    signals = {s.name: s for s in reimported.frames[0].signals}
+
+    assert signals["no_limits"].min is None
+    assert signals["no_limits"].max is None
+    assert signals["limited"].min == 0
+    assert signals["limited"].max == 100
+
+
+def test_dbc_export_start_value_define_still_written_for_limited_signals():
+    """Regression: limited signals with a non-zero start value still get define+attribute."""
+    matrix = CanMatrix()
+    frame = Frame(name="test_frame", size=8, arbitration_id=10)
+    frame.add_signal(Signal(name="with_start", size=8, min=0, max=100, initial_value=5))
+    matrix.add_frame(frame)
+
+    out = io.BytesIO()
+    canmatrix.formats.dump(matrix, out, "dbc")
+
+    # dump() works on a deepcopy, so assert on the output bytes
+    assert b"GenSigStartValue" in out.getvalue()
+    ba_lines = [l for l in out.getvalue().decode("utf-8").splitlines()
+                if l.strip().startswith('BA_ "GenSigStartValue"')]
+    assert len(ba_lines) == 1
+    assert "with_start" in ba_lines[0]
