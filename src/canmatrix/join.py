@@ -30,12 +30,22 @@ def ids_sharing_same_pgn(id_x, pgn_x, id_y, pgn_y):
 
 
 def join_frame_by_signal_start_bit(files):  # type: (typing.List[str]) -> canmatrix.CanMatrix
-    target_db = next(iter(canmatrix.formats.loadp(files.pop(0)).values()))
+    target_dbs = canmatrix.formats.loadp(files.pop(0))
+    if target_dbs is None:
+        # loadp already logged "file format is not supported for reading"; without a
+        # target database there is nothing to join into (clear error instead of a
+        # TypeError on None.values())
+        raise ValueError("join: target file has an unsupported format")
+    target_db = next(iter(target_dbs.values()))
 
     pgn_x, id_x = list_pgn(db=target_db)
 
     for f in files:
-        source_db = next(iter(canmatrix.formats.loadp(f).values()))
+        source_dbs = canmatrix.formats.loadp(f)
+        if source_dbs is None:
+            # loadp already logged the unsupported format; skip this file
+            continue
+        source_db = next(iter(source_dbs.values()))
         pgn_y, id_y = list_pgn(db=source_db)
 
         same_pgn = ids_sharing_same_pgn(id_x, pgn_x, id_y, pgn_y)
@@ -44,6 +54,9 @@ def join_frame_by_signal_start_bit(files):  # type: (typing.List[str]) -> canmat
             # print("{0:#x} {1:#x}".format(id_x, id_y))
             target_fr = target_db.frame_by_id(id_a)
             source_fr = source_db.frame_by_id(id_b)
+            # id_a/id_b were enumerated by list_pgn() over these very databases,
+            # so both lookups must hit
+            assert target_fr is not None and source_fr is not None
 
             signal_to_add = []
             for sig_t in target_fr.signals:
@@ -75,6 +88,9 @@ def rename_frame_with_sae_acronym(source_db, target_db):  # type: (canmatrix.Can
     for idx, idy in same_pgn:
         target_fr = target_db.frame_by_id(idx)
         source_fr = source_db.frame_by_id(idy)
+        # idx/idy were enumerated by list_pgn() over these very databases,
+        # so both lookups must hit
+        assert target_fr is not None and source_fr is not None
 
         new_name = source_fr.name + "__" + target_fr.name
         target_fr.name = new_name
@@ -86,7 +102,11 @@ def join_frame_for_manufacturer(db, files):  # type: (canmatrix.CanMatrix, typin
     pgn_x, id_x = list_pgn(db=db)
 
     for f in files:
-        source_db = next(iter(canmatrix.formats.loadp(f).values()))
+        source_dbs = canmatrix.formats.loadp(f)
+        if source_dbs is None:
+            # loadp already logged the unsupported format; skip this file
+            continue
+        source_db = next(iter(source_dbs.values()))
         pgn_y, id_y = list_pgn(db=source_db)
 
         same_pgn = ids_sharing_same_pgn(id_x, pgn_x, id_y, pgn_y)
@@ -95,6 +115,9 @@ def join_frame_for_manufacturer(db, files):  # type: (canmatrix.CanMatrix, typin
             # print("{0:#x} {1:#x}".format(idx, idy))
             target_fr = db.frame_by_id(idx)
             source_fr = source_db.frame_by_id(idy)
+            # idx/idy were enumerated by list_pgn() over these very databases,
+            # so both lookups must hit
+            assert target_fr is not None and source_fr is not None
 
             _, pgn, sa = target_fr.arbitration_id.j1939_tuple
             if sa < 128:

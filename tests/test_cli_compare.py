@@ -174,3 +174,28 @@ def test_changed_multiplexer_values():
     for other in (signal([3, 5], [1, 1]), Signal("s", multiplex=1)):
         result = canmatrix.compare.compare_signal(signal([1, 1], [3, 5]), other)
         assert _changes(result, "multiplexer condition") == []
+
+
+def test_compare_signal_with_unset_min_max():
+    """Signals without min/max limits (None) must not crash the comparison.
+
+    Before the #1107 stage-2 cleanup compare_signal called float() on the
+    Optional min/max and crashed with TypeError on None.
+    """
+    unset = Signal("s", size=8, min=None, max=None)
+    bounded = Signal("s", size=8, min=0, max=100)
+
+    # unset vs unset: equal on min/max
+    result = canmatrix.compare.compare_signal(unset, Signal("s", size=8, min=None, max=None))
+    assert _changes(result, "min") == []
+    assert _changes(result, "max") == []
+
+    # unset vs set: reported as changed, no crash
+    result = canmatrix.compare.compare_signal(unset, bounded)
+    assert _changes(result, "min") == [[None, 0]]
+    assert _changes(result, "max") == [[None, 100]]
+
+    # set vs set still compares numerically (int/float/Decimal spellings)
+    result = canmatrix.compare.compare_signal(bounded, Signal("s", size=8, min=0.0, max=100.0))
+    assert _changes(result, "min") == []
+    assert _changes(result, "max") == []
