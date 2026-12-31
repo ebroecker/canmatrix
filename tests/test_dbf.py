@@ -491,3 +491,21 @@ def test_export_free_signals():
     content = outdbf.getvalue().decode("iso-8859-1")
     assert "[START_MSG] VECTOR__INDEPENDENT_SIG_MSG,1073741824,0,1,0,X," in content
     assert "[START_SIGNALS] freeSignal,8," in content
+
+
+@pytest.mark.parametrize("default", [None, "0", "10"])
+def test_changed_start_value(default):
+    db = CanMatrix()
+    frame = Frame("frame", arbitration_id=ArbitrationId(id=0x123), size=8)
+    for number, start_value in enumerate((0, 10, 42)):
+        frame.add_signal(Signal("sig%d" % number, size=8, start_bit=8 * number, is_signed=False, initial_value=start_value))
+    db.add_frame(frame)
+    db.add_signal_defines("GenSigStartValue", "INT 0 255")
+    db.add_define_default("GenSigStartValue", default)
+    # the value from a loaded file, before it was changed to 42
+    frame.signals[2].add_attribute("GenSigStartValue", "20")
+
+    outdbf = io.BytesIO()
+    canmatrix.formats.dump(db, outdbf, "dbf")
+    db2 = canmatrix.formats.load_flat(io.BytesIO(outdbf.getvalue()), "dbf")
+    assert [signal.initial_value for signal in db2.frames[0].signals] == [0, 10, 42]
