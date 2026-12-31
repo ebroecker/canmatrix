@@ -149,3 +149,25 @@ def test_yaml_frame_id_as_hex():
     # and the hex export still round-trips back to the original integer id
     new_matrix = canmatrix.formats.loads_flat(hex_out.getvalue(), "yaml")
     assert new_matrix.frames[0].arbitration_id.id == 26
+
+
+def test_yaml_export_native_omits_none_min_max():
+    """yamlExportAll (yamlNativeTypes defaults to True): None bounds are omitted, no crash.
+
+    Set bounds still export as native numbers (owner decision, #1119 round 5.5).
+    """
+    matrix = CanMatrix()
+    frame = Frame(name="test_frame", size=6, arbitration_id=10)
+    frame.add_signal(Signal(name="no_bounds", size=8, min=None, max=None))
+    frame.add_signal(Signal(name="bounded", size=8, min=1, max=5))
+    matrix.add_frame(frame)
+
+    out_file = io.BytesIO()
+    canmatrix.formats.dump(matrix, out_file, "yaml", yamlExportAll=True)
+    data = yaml.safe_load(out_file.getvalue().decode("utf-8"))
+    signals = {s["name"]: s for s in data["messages"][0]["signals"]}
+
+    assert "min" not in signals["no_bounds"]
+    assert "max" not in signals["no_bounds"]
+    assert signals["bounded"]["min"] == 1
+    assert signals["bounded"]["max"] == 5
