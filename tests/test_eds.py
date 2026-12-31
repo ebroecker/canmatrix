@@ -233,3 +233,51 @@ def test_sdo_directions():
     for signal in response.signals:
         assert signal.receivers == [client], signal.name
     assert response.signal_by_name("Value") is not None
+
+
+def create_group_object(index, name, object_type, *members):
+    lines = [
+        "[{:04X}]".format(index),
+        "ParameterName={}".format(name),
+        "ObjectType=0x{:X}".format(object_type),
+        "SubNumber={}".format(len(members)),
+    ]
+    for subindex, (member_name, data_type) in enumerate(members):
+        lines += [
+            "[{:04X}sub{:X}]".format(index, subindex),
+            "ParameterName={}".format(member_name),
+            "ObjectType=0x7",
+            "DataType=0x{:04X}".format(data_type),
+            "AccessType=rw",
+        ]
+    return "\n".join(lines)
+
+
+def test_signal_groups_of_records_and_arrays():
+    eds = create_eds((0x2000, "Value", 0x06, 16))
+    eds = eds.replace("[ManufacturerObjects]\nSupportedObjects=1\n",
+                      "[ManufacturerObjects]\nSupportedObjects=4\n2=0x2001\n3=0x2002\n4=0x2003\n")
+    eds = "\n".join((
+        eds,
+        create_group_object(0x2001, "Motor", 0x9, ("Number of entries", 0x05), ("Speed", 0x04), ("Label", 0x09)),
+        create_group_object(0x2002, "Limits", 0x8, ("Number of entries", 0x05), ("Limit 1", 0x06), ("Limit 2", 0x06)),
+        create_group_object(0x2003, "Pump", 0x9, ("Number of entries", 0x05), ("Speed", 0x06)),
+    ))
+    groups = {group.name: group for group in load_eds(eds).frame_by_name("SDO_receive").signalGroups}
+
+    # the names repeat, but each group has the signals of its own object. mux_val is sub-index and index
+    assert [(signal.name, signal.mux_val) for signal in groups["SG_R_Motor"].signals] == [
+        ("Number_of_entries", 0x002001), ("Speed", 0x012001)]
+    assert [(signal.name, signal.mux_val) for signal in groups["SG_A_Limits"].signals] == [
+        ("Number_of_entries", 0x002002), ("Limit_1", 0x012002), ("Limit_2", 0x022002)]
+    assert [(signal.name, signal.mux_val) for signal in groups["SG_R_Pump"].signals] == [
+        ("Number_of_entries", 0x002003), ("Speed", 0x012003)]
+    assert len({group.id for group in groups.values()}) == len(groups)
+
+
+def test_nmt_response_signals_have_different_names():
+    eds = create_eds((0x2000, "Value", 0x06, 16))
+    matrix = canmatrix.formats.loads_flat(eds.encode("ascii"), import_type="eds", generic=True)
+    frame = matrix.frame_by_name("NMT_Response_Frame_In")
+    assert [(signal.name, signal.start_bit) for signal in frame.signals] == [
+        ("NMT_Response_1", 0), ("NMT_Response_2", 32)]

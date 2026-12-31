@@ -10,6 +10,7 @@ import math
 
 from canmatrix.Frame import Frame
 from canmatrix.Signal import Signal
+from canmatrix.SignalGroup import SignalGroup
 from canmatrix._canmatrix import CanMatrix
 from canmatrix.ArbitrationId import ArbitrationId
 
@@ -76,6 +77,13 @@ def create_signal(name, data_type_code, **kwargs):  # type: (str, int, **typing.
 def format_index(index, subindex):
     return f"Index: 0x{index:04X}{subindex:02X}"
 
+def add_signal_group(frame, name, group_id, members):  # type: (Frame, str, int, typing.List[Signal]) -> None
+    """Group the given signals. The names of sub-objects repeat between objects, so they do not identify a signal."""
+    group = SignalGroup(name, group_id)
+    for signal in members:
+        group.add_signal(signal)
+    frame.signalGroups.append(group)
+
 def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
     eds_import_encoding = options.get("edsImportEncoding", 'iso-8859-1')
     node_id = options.get("eds_node_id", 0)
@@ -101,7 +109,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
         nm_responde = Frame(name="NMT_Response_Frame_In", size=8, arbitration_id=ArbitrationId(id=0x700+node_id), transmitters=[node_name])
         response_sig1 = Signal(name="NMT_Response_1", size=32, start_bit = 0, receivers=[plc_name])
         nm_responde.add_signal(response_sig1)
-        response_sig2 = Signal(name="NMT_Response_1", size=32, start_bit = 32, receivers=[plc_name])
+        response_sig2 = Signal(name="NMT_Response_2", size=32, start_bit = 32, receivers=[plc_name])
         nm_responde.add_signal(response_sig2)
         db.add_frame(nm_responde)
 
@@ -170,7 +178,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
             up_sig.receivers = [plc_name]
             sdo_up.add_signal(up_sig)
         elif isinstance(obj, canopen.objectdictionary.ODRecord):
-            members = []  # type: typing.List[str]
+            members = []  # type: typing.List[Signal]
             for subobj in obj.values():
                 combined_value = int(f"{subobj.subindex:02X}{obj.index:04X}", 16)
                 signal_name = name_cleanup(subobj.name)
@@ -184,13 +192,14 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
                 new_sig.mux_val_grp.append([ combined_value, combined_value])
                 new_sig.muxer_for_signal = "IDX"
                 sdo_down.add_signal(new_sig)
+                members.append(new_sig)
                 up_sig = copy.deepcopy(new_sig)
                 up_sig.muxer_for_signal = "IDX"
 
                 up_sig.receivers = [plc_name]
                 sdo_up.add_signal(up_sig)
             if len(members) > 0:
-                sdo_down.add_signal_group("SG_R_" + name_cleanup(obj.name), signal_group_counter, members)
+                add_signal_group(sdo_down, "SG_R_" + name_cleanup(obj.name), signal_group_counter, members)
                 signal_group_counter += 1
 
         elif isinstance(obj, canopen.objectdictionary.ODArray):
@@ -208,13 +217,13 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
                 new_sig.mux_val_grp.append([ combined_value, combined_value])
                 new_sig.muxer_for_signal = "IDX"
                 sdo_down.add_signal(new_sig)
-                members.append(signal_name)
+                members.append(new_sig)
                 up_sig = copy.deepcopy(new_sig)
                 up_sig.muxer_for_signal = "IDX"
                 up_sig.receivers = [plc_name]
                 sdo_up.add_signal(up_sig)
             if len(members) > 0:
-                sdo_down.add_signal_group("SG_A_" + name_cleanup(obj.name), signal_group_counter, members)
+                add_signal_group(sdo_down, "SG_A_" + name_cleanup(obj.name), signal_group_counter, members)
                 signal_group_counter += 1
 
 
