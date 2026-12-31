@@ -57,12 +57,9 @@ ns_xsi = "{%s}" % xsi
 
 extension = "xml"
 
-# noinspection PyProtectedMember
-_Element = lxml.etree._Element
-
 
 def create_short_name_desc(parent, short_name, desc):
-    # type: (_Element, str, str) -> None
+    # type: (typing.Any, str, typing.Optional[str]) -> None
     short_name_elem = lxml.etree.SubElement(parent, ns_ho + "SHORT-NAME")
     short_name_elem.text = short_name
     desc_elem = lxml.etree.SubElement(parent, ns_ho + "DESC")
@@ -70,14 +67,14 @@ def create_short_name_desc(parent, short_name, desc):
 
 
 def create_sub_element_fx(parent, element_name, element_text=None):
-    # type: (_Element, str, typing.Optional[str]) -> _Element
+    # type: (typing.Any, str, typing.Optional[str]) -> typing.Any
     new = lxml.etree.SubElement(parent, ns_fx + element_name)
     if element_text is not None:
         new.text = element_text
     return new
 
 def create_sub_element_te(parent, element_name, element_text=None):
-    # type: (_Element, str, typing.Optional[str]) -> _Element
+    # type: (typing.Any, str, typing.Optional[str]) -> typing.Any
     new = lxml.etree.SubElement(parent, ns_te + element_name)
     if element_text is not None:
         new.text = element_text
@@ -85,7 +82,7 @@ def create_sub_element_te(parent, element_name, element_text=None):
 
 
 def create_sub_element_ho(parent, element_name, element_text=None):
-    # type: (_Element, str, typing.Optional[str]) -> _Element
+    # type: (typing.Any, str, typing.Optional[str]) -> typing.Any
     new = lxml.etree.SubElement(parent, ns_ho + element_name)
     if element_text is not None:
         new.text = element_text
@@ -93,7 +90,7 @@ def create_sub_element_ho(parent, element_name, element_text=None):
 
 
 def create_signal_instance(parent, signal, signal_id):
-    # type: (_Element, Signal, str) -> _Element
+    # type: (typing.Any, Signal, str) -> typing.Any
     signal_instance = create_sub_element_fx(parent, "SIGNAL-INSTANCE")
     signal_instance.set("ID", "PDUINST_" + signal_id)
     create_sub_element_fx(signal_instance, "BIT-POSITION", str(signal.get_startbit(bit_numbering=1)))
@@ -102,13 +99,13 @@ def create_signal_instance(parent, signal, signal_id):
 
 
 def create_signal_ref(parent, signal_ref_id):
-    # type: (_Element, str) -> _Element
+    # type: (typing.Any, str) -> typing.Any
     signal_ref = create_sub_element_fx(parent, "SIGNAL-REF")
     signal_ref.set("ID-REF", "SIG_" + signal_ref_id)
     return signal_ref
 
 def create_signal_group_element(parent, frame, sig_group):
-    # type: (_Element, Frame, typing.Any) -> _Element
+    # type: (typing.Any, Frame, typing.Any) -> typing.Any
     signal_group_element = create_sub_element_fx(parent, "SIGNAL-GROUP")
     sig_group_id = f"SIGGRP_{frame.name}_{sig_group.name}"
     signal_group_element.set("ID", sig_group_id)
@@ -156,7 +153,7 @@ def create_signal_id(frame, signal):
 
 
 def get_multiplexing_parts_infos(signals, frame_name, start_pos=-1, end_pos=-1, seg_big_endian=None):
-    # type: (list[Signal], str, int, int, bool) -> (int, int, bool)
+    # type: (typing.List[Signal], str, int, int, typing.Optional[bool]) -> typing.Tuple[int, int, typing.Optional[bool]]
 
     for signal in signals:
         if start_pos == -1 or signal.start_bit < start_pos:
@@ -292,7 +289,7 @@ def create_secoc_configuration(frame, auth_info_tx_length_def, freshness_value_t
     payload_pdu.set("ID-REF", "PDU_" + frame.name)
 
 def get_base_data_type(signal):
-    # type: (Signal) -> str
+    # type: (Signal) -> typing.Optional[str]
     if signal.is_float:
         if (signal.size<=32):
             return "A_FLOAT32"
@@ -320,10 +317,15 @@ def get_base_data_type(signal):
                 return "A_INT64"
             elif not signal.is_signed:
                 return "A_UINT64"
+    # sizes outside 1..64 (and non-float) have no base data type; the caller
+    # guards with "is not None" (implicit None return made explicit for mypy)
+    return None
+
+
 class Fe:
     def __init__(self, filename):
         self.tree = lxml.etree.parse(filename)
-        self.root = self.tree.getroot()  # type: _Element
+        self.root = self.tree.getroot()  # type: typing.Any
 
         self.ns = "{" + self.tree.xpath('namespace-uri(.)') + "}"  # type: str
         self.nsp = self.tree.xpath('namespace-uri(.)')
@@ -421,7 +423,7 @@ class Fe:
 
 
 def get_physical_limit(fe, compu_method, tag):
-    # type: (Fe, _Element, str) -> typing.Optional[decimal.Decimal]
+    # type: (Fe, typing.Any, str) -> typing.Optional[decimal.Decimal]
     limits = fe.selector(compu_method, "!PHYS-CONSTRS/!" + tag)
     try:
         return decimal.Decimal(limits[0].text)
@@ -431,7 +433,7 @@ def get_physical_limit(fe, compu_method, tag):
 
 
 def get_cycle_time(fe, channel, pdu):
-    # type: (Fe, _Element, _Element) -> int
+    # type: (Fe, typing.Any, typing.Any) -> int
     for triggering in fe.selector(pdu, "<<!PDU-REF/.."):
         if triggering.tag == fe.ns + "PDU-TRIGGERING" and fe.find_parent(triggering, "CHANNEL") is channel:
             for value in fe.selector(triggering, "/TIMINGS/CYCLIC-TIMING/REPEATING-TIME-RANGE/VALUE"):
@@ -441,14 +443,14 @@ def get_cycle_time(fe, channel, pdu):
 
 
 def create_ecu(fe, element):
-    # type: (Fe, _Element) -> Ecu
+    # type: (Fe, typing.Any) -> Ecu
     ecu = Ecu(fe.sn(element).strip())
     ecu.add_comment(fe.get_desc_or_longname(element))
     return ecu
 
 
 def get_ecus_of_functions(fe, signal):
-    # type: (Fe, _Element) -> typing.List[_Element]
+    # type: (Fe, typing.Any) -> typing.List[typing.Any]
     """Get the ECUs with a function that has the signal as input."""
     ports = [a for a in fe.selector(signal, "<<!SIGNAL-REF/..") if a.tag == fe.ns + "INPUT-PORT"]
     functions = [fe.find_parent(a, "FUNCTION") for a in ports]
@@ -568,7 +570,7 @@ def get_signals_for_multiplexer(fe, multiplexer, overall_startbit):
 
 
 def get_multiplexer_part_offset(fe, part):
-    # type: (Fe, _Element) -> int
+    # type: (Fe, typing.Any) -> int
     """Signals of a part are placed in the whole PDU, or in the segment if one would start before it."""
     segments = [int(a.text, 0) for a in fe.selector(part, "//SEGMENT-POSITION/BIT-POSITION")]
     positions = [int(a.text, 0) for a in fe.selector(part, ">>PDU-REF//SIGNAL-INSTANCE/BIT-POSITION")]
@@ -850,8 +852,8 @@ def dump(db, f, **options):
         create_short_name_desc(pdu, "PDU_" + frame.name, frame.comment)
         byte_length = frame.size
         if frame.attribute("SC_Message") and frame.attribute("SC_Message").lower() == "yes":
-            auth_info_tx_length = int(frame.attribute("SCP_AuthInfoTxLength")) if frame.attribute("SCP_AuthInfoTxLength") is not None else int(auth_info_tx_length_def)
-            freshness_value_tx_length = int(frame.attribute("SCP_FreshnessValueTxLength")) if frame.attribute("SCP_FreshnessValueTxLength") is not None else int(freshness_value_tx_length_def)
+            auth_info_tx_length = int(frame.attribute("SCP_AuthInfoTxLength")) if frame.attribute("SCP_AuthInfoTxLength") is not None else int(auth_info_tx_length_def)  # type: ignore[arg-type]  # TODO(#1107): define default can be None here (missing define/default) - pre-existing TypeError crash on export; guard+warning vs. keep crash is Runde-3.5 material, see PR
+            freshness_value_tx_length = int(frame.attribute("SCP_FreshnessValueTxLength")) if frame.attribute("SCP_FreshnessValueTxLength") is not None else int(freshness_value_tx_length_def)  # type: ignore[arg-type]  # TODO(#1107): define default can be None here (missing define/default) - pre-existing TypeError crash on export; guard+warning vs. keep crash is Runde-3.5 material, see PR
             byte_length = frame.size - ((auth_info_tx_length + freshness_value_tx_length) // 8)
         create_sub_element_fx(pdu, "BYTE-LENGTH", str(byte_length))  # DLC
         if frame.attribute("NmAsrMessage") and frame.attribute("NmAsrMessage").lower() == "yes":
@@ -863,7 +865,7 @@ def dump(db, f, **options):
             mux = create_sub_element_fx(pdu, "MULTIPLEXER")
 
             signals_static = []
-            signals_dynamic = {}
+            signals_dynamic = {}  # type: typing.Dict[typing.Any, typing.List[Signal]]
             signals_switch = []
 
             for signal in frame.signals:

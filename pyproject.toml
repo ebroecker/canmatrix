@@ -115,7 +115,6 @@ module = [
     "canmatrix.formats.arxml",
     "canmatrix.formats.dbc",
     "canmatrix.formats.eds",
-    "canmatrix.formats.fibex",
     "canmatrix.formats.json",
     "canmatrix.formats.ldf",
     "canmatrix.formats.odx",
