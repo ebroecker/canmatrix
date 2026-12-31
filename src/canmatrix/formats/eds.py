@@ -114,13 +114,14 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
         emcy.add_signal(Signal(name="E_Number", size=8, start_bit=24, receivers=[plc_name]))
         db.add_frame(emcy)
 
-    sdo_down = Frame(name="SDO_receive", size=8, arbitration_id=ArbitrationId(id=0x600+node_id), transmitters=[node_name])
-    sig_cmd = Signal(name="CCS", size=3, start_bit=5, receivers=[plc_name], is_signed=False)
+    # The names are from the point of view of the node: it receives requests from the PLC and transmits the responses.
+    sdo_down = Frame(name="SDO_receive", size=8, arbitration_id=ArbitrationId(id=0x600+node_id), transmitters=[plc_name])
+    sig_cmd = Signal(name="CCS", size=3, start_bit=5, receivers=[node_name], is_signed=False)
     sig_cmd.is_multiplexer = True
     sdo_down.is_complex_multiplexed = True
     sig_cmd.multiplex = "Multiplexor"
     sdo_down.add_signal(sig_cmd)
-    index = Signal(name="IDX", size=24, start_bit=8, receivers=[plc_name])
+    index = Signal(name="IDX", size=24, start_bit=8, receivers=[node_name])
     index.multiplex = "Multiplexor"
     index.is_multiplexer = True
     index.mux_val = 1
@@ -129,14 +130,14 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
     sdo_down.add_signal(index)
     db.add_frame(sdo_down)
 
-    sdo_up = Frame(name="SDO_transmit", size=8, arbitration_id=ArbitrationId(id=0x580+node_id), transmitters=[plc_name])
-    sig_cmd = Signal(name="SCS", size=3, start_bit=5, is_signed=False)
+    sdo_up = Frame(name="SDO_transmit", size=8, arbitration_id=ArbitrationId(id=0x580+node_id), transmitters=[node_name])
+    sig_cmd = Signal(name="SCS", size=3, start_bit=5, receivers=[plc_name], is_signed=False)
     sig_cmd.is_multiplexer = True
     sdo_up.is_complex_multiplexed = True
     sig_cmd.multiplex = "Multiplexor"
     sdo_up.add_signal(sig_cmd)
 
-    index = Signal(name="IDX", size=24, start_bit=8)
+    index = Signal(name="IDX", size=24, start_bit=8, receivers=[plc_name])
     index.multiplex = "Multiplexor"
     index.is_multiplexer = True
     index.mux_val = 2
@@ -157,7 +158,8 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
                 continue
             # obj.data_type is None only for unknown types, which get_bit_length maps
             # to bit length 0 and which are skipped above (size == 0) -- int here
-            new_sig = create_signal(signal_name, typing.cast(int, obj.data_type), size=size, start_bit=32, receivers=[plc_name])
+            new_sig = create_signal(signal_name, typing.cast(int, obj.data_type), size=size, start_bit=32, receivers=[node_name])
+
             new_sig.mux_val = combined_value
             new_sig.mux_val_grp.append([ combined_value, combined_value])
             new_sig.muxer_for_signal = "IDX"
@@ -165,7 +167,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
             up_sig = copy.deepcopy(new_sig)
             up_sig.muxer_for_signal = "IDX"
 
-            up_sig.receivers = []
+            up_sig.receivers = [plc_name]
             sdo_up.add_signal(up_sig)
         elif isinstance(obj, canopen.objectdictionary.ODRecord):
             members = []  # type: typing.List[str]
@@ -177,7 +179,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
                     logger.info("Ignoring " + signal_name + " size 0")
                     continue
 
-                new_sig = create_signal(signal_name, subobj.data_type, size=size, start_bit=32, receivers=[plc_name])
+                new_sig = create_signal(signal_name, subobj.data_type, size=size, start_bit=32, receivers=[node_name])
                 new_sig.mux_val = combined_value
                 new_sig.mux_val_grp.append([ combined_value, combined_value])
                 new_sig.muxer_for_signal = "IDX"
@@ -185,7 +187,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
                 up_sig = copy.deepcopy(new_sig)
                 up_sig.muxer_for_signal = "IDX"
 
-                up_sig.receivers = []
+                up_sig.receivers = [plc_name]
                 sdo_up.add_signal(up_sig)
             if len(members) > 0:
                 sdo_down.add_signal_group("SG_R_" + name_cleanup(obj.name), signal_group_counter, members)
@@ -201,7 +203,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
                     logger.info("Ignoring " + signal_name + " size 0")
                     continue
 
-                new_sig = create_signal(signal_name, subobj.data_type, size=size, start_bit=32, receivers=[plc_name])
+                new_sig = create_signal(signal_name, subobj.data_type, size=size, start_bit=32, receivers=[node_name])
                 new_sig.mux_val = combined_value
                 new_sig.mux_val_grp.append([ combined_value, combined_value])
                 new_sig.muxer_for_signal = "IDX"
@@ -209,7 +211,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
                 members.append(signal_name)
                 up_sig = copy.deepcopy(new_sig)
                 up_sig.muxer_for_signal = "IDX"
-                up_sig.receivers = []
+                up_sig.receivers = [plc_name]
                 sdo_up.add_signal(up_sig)
             if len(members) > 0:
                 sdo_down.add_signal_group("SG_A_" + name_cleanup(obj.name), signal_group_counter, members)
