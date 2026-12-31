@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import io
+import json
 import time
 import textwrap
 import string
@@ -1381,3 +1382,55 @@ def test_signals_of_an_unreadable_frame_are_not_added_to_the_previous_frame(bad_
 
     assert [frame.name for frame in matrix.frames] == ["Good"]
     assert [signal.name for signal in matrix.frames[0].signals] == ["GoodSig"]
+
+
+def test_sig_group_id_imported_as_int():
+    """SIG_GROUP_ group id is stored as int (owner decision, #1119 round 5.5).
+
+    Matches the Frame.add_signal_group annotation and all other importers.
+    The dbc export writes str(id) either way, so the dbc roundtrip is unchanged.
+    """
+    dbc = io.BytesIO(textwrap.dedent(u'''\
+    BO_ 100 testFrame: 8 Vector__XXX
+     SG_ s1: 0|8@1+ (1,0) [0|255] "" Vector__XXX
+     SG_ s2: 8|8@1+ (1,0) [0|255] "" Vector__XXX
+    SIG_GROUP_ 100 group1 5 : s1 s2;
+    ''').encode('utf-8'))
+
+    matrix = canmatrix.formats.dbc.load(dbc)
+    group = matrix.frames[0].signalGroups[0]
+    assert group.name == "group1"
+    assert group.id == 5
+    assert isinstance(group.id, int)
+    assert [s.name for s in group.signals] == ["s1", "s2"]
+
+    # dbc roundtrip: the export writes str(id), the reload yields the same int id
+    outdbc = io.BytesIO()
+    canmatrix.formats.dump(matrix, outdbc, "dbc")
+    assert b"SIG_GROUP_ 100 group1 5 : s1 s2;" in outdbc.getvalue()
+    reloaded = canmatrix.formats.dbc.load(io.BytesIO(outdbc.getvalue()))
+    assert reloaded.frames[0].signalGroups[0].id == 5
+    assert isinstance(reloaded.frames[0].signalGroups[0].id, int)
+
+
+def test_sig_group_id_type_change_in_json_export():
+    """Documented type change: the json export shows the group id as int, not str.
+
+    Before the #1119 round 5.5 decision a dbc import stored the id as str, so
+    json/yaml exports wrote "5"; they now write 5, consistent with all other
+    importers and the Frame.add_signal_group annotation.
+    """
+    dbc = io.BytesIO(textwrap.dedent(u'''\
+    BO_ 100 testFrame: 8 Vector__XXX
+     SG_ s1: 0|8@1+ (1,0) [0|255] "" Vector__XXX
+    SIG_GROUP_ 100 group1 5 : s1;
+    ''').encode('utf-8'))
+    matrix = canmatrix.formats.dbc.load(dbc)
+
+    out_file = io.BytesIO()
+    canmatrix.formats.dump(matrix, out_file, "json", jsonExportAll=True)
+    data = json.loads(out_file.getvalue().decode("utf-8"))
+    group = data["messages"][0]["signal_groups"][0]
+    assert group["name"] == "group1"
+    assert group["id"] == 5
+    assert isinstance(group["id"], int)

@@ -1073,10 +1073,11 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 frame = get_frame_by_id(ArbitrationId.from_compound_integer(int(temp.group(1))))
                 if frame is not None:
                     signal_array = temp.group(4).split(' ')
-                    # TODO(#1107): the group id arrives as str from the file, but Frame.add_signal_group
-                    # annotates Id as int and all other importers pass ints -- converting here would
-                    # change the stored type; owner decision pending, see PR text
-                    frame.add_signal_group(temp.group(2), temp.group(3), signal_array)  # type: ignore[arg-type]
+                    # group id as int, matching the Frame.add_signal_group annotation and all
+                    # other importers (owner decision, #1119 round 5.5); a non-numeric id fails
+                    # the line with ValueError, contained by the per-line handler like other
+                    # malformed lines
+                    frame.add_signal_group(temp.group(2), int(temp.group(3)), signal_array)
 
             elif decoded.startswith("SIG_VALTYPE_ "):
                 regexp = re.compile(r"^SIG_VALTYPE_ +(\S+) +([^\s:]+)\s*\:(.*);")
