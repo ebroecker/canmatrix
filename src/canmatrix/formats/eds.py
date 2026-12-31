@@ -155,7 +155,9 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
             if size == 0:
                 logger.info("Ignoring " + signal_name + " size 0")
                 continue
-            new_sig = create_signal(signal_name, obj.data_type, size=size, start_bit=32, receivers=[plc_name])
+            # obj.data_type is None only for unknown types, which get_bit_length maps
+            # to bit length 0 and which are skipped above (size == 0) -- int here
+            new_sig = create_signal(signal_name, typing.cast(int, obj.data_type), size=size, start_bit=32, receivers=[plc_name])
             new_sig.mux_val = combined_value
             new_sig.mux_val_grp.append([ combined_value, combined_value])
             new_sig.muxer_for_signal = "IDX"
@@ -166,7 +168,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
             up_sig.receivers = []
             sdo_up.add_signal(up_sig)
         elif isinstance(obj, canopen.objectdictionary.ODRecord):
-            members = []
+            members = []  # type: typing.List[str]
             for subobj in obj.values():
                 combined_value = int(f"{subobj.subindex:02X}{obj.index:04X}", 16)
                 signal_name = name_cleanup(subobj.name)

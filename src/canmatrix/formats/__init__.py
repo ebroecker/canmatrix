@@ -47,20 +47,22 @@ for loadedModule in loadedFormats:
 
 
 def loads(string, import_type=None, key="", encoding="utf-8", **options):
-    # type: (typing.Union[bytes,str], str, str, str, **str) -> typing.Union[typing.Dict[str, canmatrix.CanMatrix], None]
+    # type: (typing.Union[bytes,str], typing.Optional[str], str, str, **str) -> typing.Union[typing.Dict[str, canmatrix.CanMatrix], None]
     bytes_str = string.encode(encoding=encoding) if isinstance(string, str) else string
     file_object = BytesIO(bytes_str)
-    return load(file_object, import_type, key, **options)
+    # loads() has no format auto-detection (unlike loadp); every caller passes
+    # import_type -- None would fail inside load() today (latent, unchanged here)
+    return load(file_object, typing.cast(str, import_type), key, **options)
 
 
 def loads_flat(string, import_type=None, key="", **options):
-    # type: (str, str, typing.Optional[str], **str) -> typing.Union[canmatrix.CanMatrix, None]
+    # type: (str, typing.Optional[str], str, **str) -> typing.Union[canmatrix.CanMatrix, None]
     dbs = loads(string, import_type, key, **options)
     return dbs.popitem()[1] if dbs else None
 
 
 def loadp(path, import_type=None, key="", **options):
-    # type: (typing.Union[str, bytes, os.PathLike], str, str, **str) -> typing.Union[typing.Dict[str, canmatrix.CanMatrix], None]
+    # type: (typing.Union[str, bytes, os.PathLike], typing.Optional[str], str, **str) -> typing.Union[typing.Dict[str, canmatrix.CanMatrix], None]
     path = os.fsdecode(path)
     with open(path, "rb") as fileObject:
         if not import_type:
@@ -77,7 +79,7 @@ def loadp(path, import_type=None, key="", **options):
 
 
 def loadp_flat(path, import_type=None, key="", **options):
-    # type: (typing.Union[str, bytes, os.PathLike], str, str, **str) -> typing.Union[canmatrix.CanMatrix, None]
+    # type: (typing.Union[str, bytes, os.PathLike], typing.Optional[str], str, **str) -> typing.Union[canmatrix.CanMatrix, None]
     dbs = loadp(path, import_type, key, **options)
     return dbs.popitem()[1] if dbs else None
 
@@ -168,7 +170,7 @@ def dump(can_matrix_or_cluster, file_object, export_type, **options):
 
 
 def dumpp(can_cluster, path, export_type=None, **options):
-    # type: (typing.Mapping[str, canmatrix.CanMatrix], typing.Union[str, bytes, os.PathLike], str, **str) -> None
+    # type: (typing.Mapping[str, canmatrix.CanMatrix], typing.Union[str, bytes, os.PathLike], typing.Optional[str], **str) -> None
     path = os.fsdecode(path)
     if not export_type:
         for key, extension in extensionMapping.items():

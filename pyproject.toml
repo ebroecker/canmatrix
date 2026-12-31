@@ -101,24 +101,14 @@ canmatrix = ["j1939.dbc", "py.typed"]
 python_version = "3.9"
 ignore_missing_imports = true
 
-# Format converters still excluded from error reporting (429 known errors,
-# measured 2026-12-31 on development @1083522 after csv/xls/dbf were taken
-# out; see #1107). The explicit module list makes progress visible and
-# prevents new format files from being silenced automatically; modules are
-# removed from this list one by one as their errors are fixed.
-# "canmatrix.formats" is listed explicitly for the package __init__ itself
-# (a ".*" pattern would not match it); it stays listed while it has errors.
+# Format converters still excluded from error reporting (201 known errors in
+# arxml/dbc, measured 2026-12-31 on development @ccf12b1; see #1107). The
+# explicit module list makes progress visible and prevents new format files
+# from being silenced automatically; modules are removed from this list one
+# by one as their errors are fixed.
 [[tool.mypy.overrides]]
 module = [
-    "canmatrix.formats",
-    "canmatrix.formats._dict_codec",
     "canmatrix.formats.arxml",
     "canmatrix.formats.dbc",
-    "canmatrix.formats.eds",
-    "canmatrix.formats.json",
-    "canmatrix.formats.ldf",
-    "canmatrix.formats.odx",
-    "canmatrix.formats.scapy",
-    "canmatrix.formats.yaml",
 ]
 ignore_errors = true
