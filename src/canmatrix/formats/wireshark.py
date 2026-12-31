@@ -91,6 +91,9 @@ def create_dissect_signal(frame, signal, indent = 0):
 
 
 def dump(db, f, **options):  # type: (canmatrix.CanMatrix, typing.IO, **typing.Any) -> None
+    from canmatrix.formats import _validate_multiplex_export
+    _validate_multiplex_export(db, "wireshark", options)
+
     wireshark_dissector = textwrap.dedent("""
     --- lua dissector exported by canmatrix
     --- may be buggy. currently float decoding is corrupt
@@ -166,7 +169,7 @@ def dump(db, f, **options):  # type: (canmatrix.CanMatrix, typing.IO, **typing.A
     function can_database_decoder.dissector(buffer, pinfo, tree)
       local can_id = f_can_id()
       local pktlen = buffer:reported_length_remaining()
-      add_frame_info(can_id.tvb:le_uint(), buffer(0, pktlen), pktlen, tree)
+      add_frame_info(can_id.value, buffer(0, pktlen), pktlen, tree)
     end
 
     DissectorTable.get("can.subdissector"):add_for_decode_as(can_database_decoder)

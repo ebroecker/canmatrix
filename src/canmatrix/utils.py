@@ -47,6 +47,23 @@ else:
 def normalize_value_table(table):  # type: (typing.Mapping) -> typing.MutableMapping[int, typing.Any]
     return {int(k): v for k, v in table.items()}
 
+
+def decode_cycle_time(value):  # type: (typing.Any) -> int
+    try:
+        return int(float(value))
+    except (TypeError, ValueError, OverflowError):
+        # the attribute or its default can be missing, empty or no number
+        return 0
+
+
+def set_cycle_time_attribute(item, name, db):  # type: (typing.Any, str, typing.Any) -> None
+    """Set the attribute of a frame or signal, unless its value or its default already gives the cycle time."""
+    if item.cycle_time == 0 and name in item.attributes:
+        return
+    if decode_cycle_time(item.attribute(name, db=db)) != item.cycle_time:
+        item.add_attribute(name, item.cycle_time)
+
+
 def quote_aware_space_split(in_line):  # type: (str) -> typing.List[str]
     return shlex.split(in_line.strip())
 

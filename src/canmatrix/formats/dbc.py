@@ -39,6 +39,7 @@ from canmatrix.Ecu import Ecu
 from canmatrix.ArbitrationId import ArbitrationId
 import canmatrix.utils
 from canmatrix.FloatFactory import FloatFactory
+from canmatrix.exceptions import MultiplexValidationError, ParseError
 
 logger = logging.getLogger(__name__)
 
@@ -64,12 +65,89 @@ def format_float(f):  # type: (typing.Any) -> str
     return s.upper()
 
 
+# values of VFrameFormat, if the attribute is a number and no enumeration
+FRAME_FORMATS = {
+    0: "StandardCAN",
+    1: "ExtendedCAN",
+    3: "J1939PG",
+    14: "StandardCAN_FD",
+    15: "ExtendedCAN_FD",
+}
+
+
+def _get_frame_format(frame, db):  # type: (Frame, CanMatrix) -> str
+    """Get the name of the frame format from the attribute or its default."""
+    frame_format = frame.attribute("VFrameFormat", db=db) or ""
+    try:
+        return FRAME_FORMATS.get(int(frame_format), "")
+    except ValueError:
+        return frame_format
+
+
+def _set_frame_format(frame, db):  # type: (Frame, CanMatrix) -> None
+    if frame.is_j1939 and not frame.is_fd:
+        frame_format = "J1939PG"
+    else:
+        frame_format = "ExtendedCAN" if frame.arbitration_id.extended else "StandardCAN"
+        if frame.is_fd:
+            frame_format += "_FD"
+    if db.frame_defines["VFrameFormat"].type in ("INT", "HEX"):
+        frame_format = next(str(number) for number, name in FRAME_FORMATS.items() if name == frame_format)
+    frame.add_attribute("VFrameFormat", frame_format)
+
+
+def _multiplexer_marker_value(signal):
+    if signal.mux_val is not None:
+        return int(signal.mux_val)
+    for condition in signal.get_multiplexer_conditions():
+        if condition.value_ranges:
+            return condition.value_ranges[0][0]
+    raise MultiplexValidationError(
+        "Signal {} has no multiplexer marker value".format(signal.name))
+
+
+def _multiplexer_marker(signal):
+    conditions = signal.get_multiplexer_conditions()
+    if signal.is_multiplexer:
+        if not conditions:
+            return "M "
+        return "m{}M ".format(_multiplexer_marker_value(signal))
+    if conditions or signal.mux_val is not None:
+        return "m{} ".format(_multiplexer_marker_value(signal))
+    return ""
+
+
+def escape_quotes(text):  # type: (str) -> str
+    return text.replace('"', '\\"')
+
+
+def unescape_quotes(text):  # type: (str) -> str
+    return text.replace('\\"', '"')
+
+
 def check_define(define):  # type: (canmatrix.Define) -> None
     # check if define is compatible with dbc. else replace by STRING
     if define.type not in ["ENUM", "STRING", "INT", "HEX", "FLOAT"]:
         logger.warning("dbc export of attribute type %s not supported; replaced by STRING", define.type)
         define.definition = "STRING"
         define.type = "STRING"
+
+
+def _start_value_is_exported(signal, define):
+    # type: (Signal, typing.Optional[canmatrix.Define]) -> bool
+    """Check if the start value needs an attribute, because an import would not get it otherwise."""
+    raw_value = signal.phys2raw(None)
+    if signal.initial_value == raw_value == 0 and "GenSigStartValue" in signal.attributes:
+        # nobody set the start value, so the attribute is kept
+        return False
+    exported_value = signal.attributes.get("GenSigStartValue", define.defaultValue if define is not None else None)
+    try:
+        return signal.float_factory(exported_value) * signal.factor + signal.offset != signal.initial_value
+    except (ArithmeticError, TypeError, ValueError):
+        # The value is missing, empty or no number. An import uses the physical value 0 or the minimum then,
+        # but other tools use the raw value 0.
+        default_value = 0 if signal.min <= 0 <= signal.max else signal.min
+        return raw_value != 0 or signal.phys2raw(default_value) != 0
 
 
 def create_define(data_type, define, define_type, defaults):
@@ -81,7 +159,7 @@ def create_define(data_type, define, define_type, defaults):
 
     if data_type not in defaults and define.defaultValue is not None:
         if define.type == "ENUM" or define.type == "STRING":
-            defaults[data_type] = '"' + define.defaultValue + '"'
+            defaults[data_type] = '"' + escape_quotes(define.defaultValue) + '"'
         else:
             defaults[data_type] = define.defaultValue
     return define_string
@@ -90,7 +168,7 @@ def create_define(data_type, define, define_type, defaults):
 def create_attribute_string(attribute, attribute_class, name, value, is_string):
     # type: (str, str, str, typing.Any, bool) -> str
     if is_string:
-        value = '"' + value + '"'
+        value = '"' + escape_quotes(value) + '"'
     elif value is None:
         value = '""'
 
@@ -108,10 +186,27 @@ def create_comment_string(comment_class, comment_ident, comment, export_encoding
     return comment_string
 
 
+def replace_ecu_names(db, new_names):
+    # type: (canmatrix.CanMatrix, typing.Mapping[str, str]) -> None
+    # frames, signals and environment variables refer to ecus by name
+    for frame in db.frames:
+        frame.transmitters = [new_names.get(name, name) for name in frame.transmitters]
+        for signal in frame.signals:
+            signal.receivers = [new_names.get(name, name) for name in signal.receivers]
+    for env_var in db.env_vars.values():
+        env_var["accessNodes"] = [new_names.get(name, name) for name in env_var["accessNodes"]]
+
+
 def dump(in_db, f, **options):
     # type: (canmatrix.CanMatrix, typing.IO, **typing.Any) -> None
     # create copy because export changes database
     db = copy.deepcopy(in_db)
+    for frame in db.frames:
+        if any(
+            signal.is_multiplexer or signal.mux_val is not None or signal.get_multiplexer_conditions()
+            for signal in frame.signals
+        ):
+            frame.validate_multiplexing()
 
     dbc_export_encoding = options.get("dbcExportEncoding", 'iso-8859-1')
     dbc_export_comment_encoding = options.get("dbcExportCommentEncoding",  dbc_export_encoding)
@@ -140,29 +235,20 @@ def dump(in_db, f, **options):
 
     if db.contains_fd or db.contains_j1939:
         for frame in db.frames:
-            if frame.is_fd:
-                if frame.arbitration_id.extended:
-                    frame.add_attribute("VFrameFormat", "ExtendedCAN_FD")
-                else:
-                    frame.add_attribute("VFrameFormat", "StandardCAN_FD")
-            elif frame.is_j1939:
-                frame.add_attribute("VFrameFormat", "J1939PG")
-            else:
-                if frame.arbitration_id.extended:
-                    frame.add_attribute("VFrameFormat", "ExtendedCAN")
-                else:
-                    frame.add_attribute("VFrameFormat", "StandardCAN")
+            _set_frame_format(frame, db)
 
     db.enum_attribs_to_keys()
 
     # free signals are in special frame in dbc...
-    if len(db.signals) > 0:
+    free_signals_dummy_frame = db.frame_by_name("VECTOR__INDEPENDENT_SIG_MSG")
+    if free_signals_dummy_frame is None and len(db.signals) > 0:
         free_signals_dummy_frame = Frame("VECTOR__INDEPENDENT_SIG_MSG")
+        db.add_frame(free_signals_dummy_frame)
+    if free_signals_dummy_frame is not None:
         # set arbitration id manualy, constructor would not allow this special id
         free_signals_dummy_frame.arbitration_id.extended = True
         free_signals_dummy_frame.arbitration_id.id = 0x40000000
-        free_signals_dummy_frame.signals = db.signals
-        db.add_frame(free_signals_dummy_frame)
+        free_signals_dummy_frame.signals = free_signals_dummy_frame.signals + db.signals
 
     # shorten long environment variable names
     for env_var_name in copy.deepcopy(db.env_vars):
@@ -178,27 +264,45 @@ def dump(in_db, f, **options):
     # ECUs
     f.write("BU_: ".encode(dbc_export_encoding, ignore_encoding_errors))
 
+    used_ecu_names = {ecu.name for ecu in db.ecus}
+    short_ecu_names = {}  # type: typing.Dict[str, str]
     for ecu in db.ecus:
         # fix long ecu names:
         if len(ecu.name) > 32:
+            short_name = ecu.name[0:32]
+            suffix = 0
+            while short_name in used_ecu_names:
+                short_name = "{}_{:04d}".format(ecu.name[0:27], suffix)
+                suffix += 1
+            used_ecu_names.add(short_name)
+            short_ecu_names[ecu.name] = short_name
             ecu.add_attribute("SystemNodeLongSymbol",  ecu.name)
-            ecu.name = ecu.name[0:32]
+            ecu.name = short_name
             db.add_ecu_defines("SystemNodeLongSymbol", "STRING")
 
         f.write((ecu.name + " ").encode(dbc_export_encoding, ignore_encoding_errors))
 
     f.write("\n\n".encode(dbc_export_encoding, ignore_encoding_errors))
 
+    replace_ecu_names(db, short_ecu_names)
+
     if write_val_table:
         # ValueTables
         for table in sorted(db.value_tables):
             f.write(("VAL_TABLE_ " + table).encode(dbc_export_encoding, ignore_encoding_errors))
             for row in db.value_tables[table]:
-                f.write(' {} "{}"'.format(str(row), db.value_tables[table][row]).encode(dbc_export_encoding, ignore_encoding_errors))
+                description = str(db.value_tables[table][row]).replace('"', '\\"')
+                f.write(' {} "{}"'.format(str(row), description).encode(dbc_export_encoding, ignore_encoding_errors))
             f.write(";\n".encode(dbc_export_encoding, ignore_encoding_errors))
         f.write("\n".encode(dbc_export_encoding, ignore_encoding_errors))
 
     output_names = collections.defaultdict(dict)  # type: typing.Dict[canmatrix.Frame, typing.Dict[canmatrix.Signal, str]]
+
+    # the define has to exist before the attributes of the first signal are set
+    start_value_define = db.signal_defines.get("GenSigStartValue")
+    if any(signal.phys2raw(None) != 0 or _start_value_is_exported(signal, start_value_define)
+           for frame in db.frames for signal in frame.signals):
+        db.add_signal_defines("GenSigStartValue", 'FLOAT 0 100000000000')
 
     for frame in db.frames:
         # fix long frame names , warn if the frame name exceeds 32 characters
@@ -210,13 +314,23 @@ def dump(in_db, f, **options):
             db.add_frame_defines("SystemMessageLongSymbol", "STRING")
 
         # fix long signal names, warn if the signal name exceeds 32 characters
+        renamed_signals = {}
         for s in frame.signals:
+            old_name = s.name
             if len(s.name) > 32:
                 s.add_attribute("SystemSignalLongSymbol", s.name)
                 logger.warning("Signal %s::%s name exceeds 32 characters, consider updating the signal name "
                                "within the character limit(Max 32 characters)", frame.name, s.name)
                 s.name = s.name[0:32]
                 db.add_signal_defines("SystemSignalLongSymbol", "STRING")
+            if s.name != old_name:
+                renamed_signals[old_name] = s.name
+        for s in frame.signals:
+            if s.muxer_for_signal in renamed_signals:
+                s.muxer_for_signal = renamed_signals[s.muxer_for_signal]
+            for condition in s.multiplexer_conditions:
+                if condition.parent in renamed_signals:
+                    condition.parent = renamed_signals[condition.parent]
 
         normalized_names = collections.OrderedDict((
             (s, normalize_name(s.name, whitespace_replacement))
@@ -234,19 +348,14 @@ def dump(in_db, f, **options):
 
         numbered_names = collections.OrderedDict()  # type: ignore
 
-        if frame.cycle_time != 0:
-            frame.add_attribute("GenMsgCycleTime", frame.cycle_time)
+        if frame is not free_signals_dummy_frame:
+            canmatrix.utils.set_cycle_time_attribute(frame, "GenMsgCycleTime", db)
 
         for signal in frame.signals:
-            if signal.cycle_time != 0:
-                signal.add_attribute("GenSigCycleTime", signal.cycle_time)
-            if signal.initial_value != 0 and "GenSigStartValue" not in db.signal_defines:
-                db.add_signal_defines("GenSigStartValue", 'FLOAT 0 100000000000')
-                
+            canmatrix.utils.set_cycle_time_attribute(signal, "GenSigCycleTime", db)
             if "GenSigStartValue" in db.signal_defines:
-                if signal.phys2raw(None) != 0:
-                    if db.signal_defines["GenSigStartValue"].defaultValue is None:
-                        signal.add_attribute("GenSigStartValue", signal.phys2raw(None))
+                if _start_value_is_exported(signal, db.signal_defines["GenSigStartValue"]):
+                    signal.add_attribute("GenSigStartValue", signal.phys2raw(None))
                         
             name = normalized_names[signal]
             if compatibility:
@@ -266,14 +375,10 @@ def dump(in_db, f, **options):
             if max([x.cycle_time for y in db.frames for x in y.signals]) > 0:
                 db.add_signal_defines("GenSigCycleTime", 'INT 0 65535')
 
-            if max([x.phys2raw(None) for y in db.frames for x in y.signals]) > 0 or min([x.phys2raw(None) for y in db.frames for x in y.signals]) < 0:
-                db.add_signal_defines("GenSigStartValue", 'FLOAT 0 100000000000')
-
 
 
     # Frames
     for frame in db.frames:
-        multiplex_written = False
         if len(frame.transmitters) == 0:
             frame.add_transmitter("Vector__XXX")
 
@@ -291,18 +396,8 @@ def dump(in_db, f, **options):
         )
         duplicate_signal_counter = collections.Counter()
         for signal in frame.signals:
-            if signal.multiplex == 'Multiplexor' and multiplex_written and not frame.is_complex_multiplexed:
-                continue
             signal_line = " SG_ " + output_names[frame][signal] + " "
-
-            if signal.mux_val is not None:
-                signal_line += "m{}".format(int(signal.mux_val))
-                if signal.multiplex != 'Multiplexor':
-                    signal_line += " "
-
-            if signal.multiplex == 'Multiplexor':
-                signal_line += "M "
-                multiplex_written = True
+            signal_line += _multiplexer_marker(signal)
 
             start_bit = signal.get_startbit(bit_numbering=1)
 
@@ -321,7 +416,7 @@ def dump(in_db, f, **options):
 
             if signal.unit is None:
                 signal.unit = ""
-            signal_line += signal.unit
+            signal_line += escape_quotes(signal.unit)
             signal_line += '" '
 
             if len(signal.receivers) == 0:
@@ -337,10 +432,20 @@ def dump(in_db, f, **options):
         if len(frame.transmitters) > 1:
             f.write(("BO_TX_BU_ %d : %s;\n" % (frame.arbitration_id.to_compound_integer(), ','.join(frame.transmitters))).encode(dbc_export_encoding, ignore_encoding_errors))
 
+    # environment variables, before the attributes and values that refer to them
+    for env_var_name in db.env_vars:
+        env_var = db.env_vars[env_var_name]
+        f.write(("EV_ {0} : {1} [{2}|{3}] \"{4}\" {5} {6} {7} {8};\n".format(
+            env_var_name, env_var["varType"], env_var["min"],
+            env_var["max"], env_var["unit"], env_var["initialValue"],
+            env_var["evId"], env_var["accessType"],
+            ",".join(env_var["accessNodes"]))).encode(dbc_export_encoding, ignore_encoding_errors))
+
     # frame comments
     # wow, there are dbcs where comments are encoded with other coding than rest of dbc...
     for frame in db.frames:
-        f.write(create_comment_string("BO_", "%d " % frame.arbitration_id.to_compound_integer(), frame.comment, dbc_export_encoding, dbc_export_comment_encoding, dbc_export_encoding))
+        if frame.comment:
+            f.write(create_comment_string("BO_", "%d " % frame.arbitration_id.to_compound_integer(), frame.comment, dbc_export_encoding, dbc_export_comment_encoding, dbc_export_encoding))
     f.write("\n".encode(dbc_export_encoding, ignore_encoding_errors))
 
     # signal comments
@@ -362,6 +467,14 @@ def dump(in_db, f, **options):
             f.write(create_comment_string("BU_", ecu.name, ecu.comment, dbc_export_encoding,
                                           dbc_export_comment_encoding, dbc_export_encoding))
     f.write("\n".encode(dbc_export_encoding, ignore_encoding_errors))
+
+    # an attribute without a define would make the file invalid
+    for add_defines, elements in [(db.add_global_defines, [db]), (db.add_ecu_defines, db.ecus),
+                                  (db.add_frame_defines, db.frames),
+                                  (db.add_signal_defines, [signal for frame in db.frames for signal in frame.signals])]:
+        for element in elements:
+            for attrib in element.attributes:
+                add_defines(attrib, "STRING")
 
     defaults = {}  # type: typing.Dict[str, str]
 
@@ -421,8 +534,10 @@ def dump(in_db, f, **options):
     for env_var_name, env_var in db.env_vars.items():
         if "attributes" in env_var:
             for attribute, value in env_var["attributes"].items():
-                f.write(create_attribute_string(attribute, "EV_", "", value,
-                                                db.env_defines[attribute].type == "STRING").encode(dbc_export_encoding, ignore_encoding_errors))
+                # the loader keeps the quotes of these texts
+                add_quotes = db.env_defines[attribute].type == "STRING" and not value.startswith('"')
+                f.write(create_attribute_string(attribute, "EV_", env_var_name, value,
+                                                add_quotes).encode(dbc_export_encoding, ignore_encoding_errors))
 
     # signal-values:
     for frame in db.frames:
@@ -439,6 +554,12 @@ def dump(in_db, f, **options):
                         (' ' + str(attr_name) + ' "' + val + '"').encode(dbc_export_encoding, ignore_encoding_errors))
 
                 f.write(";\n".encode(dbc_export_encoding, ignore_encoding_errors))
+
+    # values of environment variables:
+    for env_var_name, env_var in db.env_vars.items():
+        if env_var.get("values"):
+            values = "".join(' {} "{}"'.format(key, val.replace('"', '\\"')) for key, val in env_var["values"].items())
+            f.write("VAL_ {}{};\n".format(env_var_name, values).encode(dbc_export_encoding, ignore_encoding_errors))
 
     # SIG_VALTYPE
     for frame in db.frames:
@@ -460,22 +581,49 @@ def dump(in_db, f, **options):
                 f.write((" " + output_names[frame][signal]).encode(dbc_export_encoding, ignore_encoding_errors))
             f.write(";\n".encode(dbc_export_encoding, ignore_encoding_errors))
 
+    def write_multiplexer_condition(frame, signal, condition):
+        parent = frame.signal_by_name(condition.parent)
+        if parent is None:
+            raise MultiplexValidationError(
+                "Unknown parent multiplexer {} for signal {} in frame {}".format(
+                    condition.parent, signal.name, frame.name))
+        value_ranges = condition.value_ranges
+        if not value_ranges and signal.mux_val is not None:
+            value_ranges = [[signal.mux_val, signal.mux_val]]
+        if not value_ranges:
+            raise MultiplexValidationError(
+                "Signal {} in frame {} has no values for parent {}".format(
+                    signal.name, frame.name, condition.parent))
+        f.write(("SG_MUL_VAL_ %d %s %s " % (
+            frame.arbitration_id.to_compound_integer(),
+            output_names[frame][signal],
+            output_names[frame][parent])).encode(dbc_export_encoding, ignore_encoding_errors))
+        f.write((", ".join(
+            "%d-%d" % (minimum, maximum) for minimum, maximum in value_ranges
+        )).encode(dbc_export_encoding, ignore_encoding_errors))
+        f.write(";\n".encode(dbc_export_encoding, ignore_encoding_errors))
+
     for frame in db.frames:
-        if frame.is_complex_multiplexed:
-            for signal in frame.signals:
-                if signal.muxer_for_signal is not None:
-                    f.write(("SG_MUL_VAL_ %d %s %s " % (frame.arbitration_id.to_compound_integer(), output_names[frame][signal], signal.muxer_for_signal)).encode(dbc_export_encoding, ignore_encoding_errors))
-                    f.write((", ".join(["%d-%d" % (a, b) for a, b in signal.mux_val_grp])).encode(dbc_export_encoding, ignore_encoding_errors))
-
-                    f.write(";\n".encode(dbc_export_encoding, ignore_encoding_errors))
-
-    for env_var_name in db.env_vars:
-        env_var = db.env_vars[env_var_name]
-        f.write(("EV_ {0} : {1} [{2}|{3}] \"{4}\" {5} {6} {7} {8};\n".format(
-            env_var_name, env_var["varType"], env_var["min"],
-            env_var["max"], env_var["unit"], env_var["initialValue"],
-            env_var["evId"], env_var["accessType"],
-            ",".join(env_var["accessNodes"]))).encode(dbc_export_encoding, ignore_encoding_errors))
+        roots = [
+            signal for signal in frame.signals
+            if signal.is_multiplexer
+            and not signal.get_multiplexer_conditions()
+            and signal.mux_val is None
+        ]
+        for signal in frame.signals:
+            if signal.multiplexer_conditions:
+                conditions = signal.multiplexer_conditions
+            else:
+                needs_legacy_export = bool(signal.mux_val_grp) or (
+                    signal.muxer_for_signal is not None and (
+                        signal.is_multiplexer
+                        or len(roots) != 1
+                        or signal.muxer_for_signal != roots[0].name
+                    )
+                )
+                conditions = signal.get_multiplexer_conditions() if needs_legacy_export else []
+            for condition in conditions:
+                write_multiplexer_condition(frame, signal, condition)
 
 
 class _FollowUps(object):
@@ -559,7 +707,10 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 follow_up = _FollowUps.NEW_SYMBOLS
                 continue
             if decoded.startswith("BO_ "):
-                regexp = re.compile(r"^BO_ ([^\ ]+) ([^\ ]+) *: *([^\ ]+) ([^\ ]+)")
+                # the SG_ lines of a frame that fails to load must not end up
+                # in the frame before it
+                frame = None
+                regexp = re.compile(r"^BO_ ([^\ ]+) ([^\ ]+) *: *([^\ :]+) ([^\ ]+)")
                 temp = regexp.match(decoded)
     #            db.frames.addFrame(Frame(temp.group(1), temp.group(2), temp.group(3), temp.group(4)))
                 frame = Frame(temp.group(2), arbitration_id=int(temp.group(1)),
@@ -593,7 +744,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                         offset=temp.group(7),
                         min=temp.group(8),
                         max=temp.group(9),
-                        unit=temp_raw.group(10).decode(dbc_import_encoding),
+                        unit=unescape_quotes(temp_raw.group(10).decode(dbc_import_encoding)),
                         receivers=receiver,
                         **extras
                     )
@@ -603,7 +754,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                     frame.add_signal(temp_signal)
     #                db.frames.addSignalToLastFrame(tempSig)
                 else:
-                    pattern = r"^SG_ +(.+?) +(.+?) *: *(\d+)\|(\d+)@(\d+)([\+|\-]) *\(([0-9.+\-eE]+),([0-9.+\-eE]+)\) *\[([0-9.+\-eE]+)\|([0-9.+\-eE]+)\] +\"(.*)\" +(.*)"
+                    pattern = r"^SG_ +(\S+) +(\S+) *: *(\d+)\|(\d+)@(\d+)([\+|\-]) *\(([0-9.+\-eE]+),([0-9.+\-eE]+)\) *\[([0-9.+\-eE]+)\|([0-9.+\-eE]+)\] +\"(.*)\" +(.*)"
                     regexp = re.compile(pattern)
                     regexp_raw = re.compile(pattern.encode(dbc_import_encoding))
                     temp = regexp.match(decoded)
@@ -641,7 +792,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                         offset=temp.group(8),
                         min=temp.group(9),
                         max=temp.group(10),
-                        unit=temp_raw.group(11).decode(dbc_import_encoding),
+                        unit=unescape_quotes(temp_raw.group(11).decode(dbc_import_encoding)),
                         receivers=receiver,
                         multiplex=multiplex,
                         **extras
@@ -660,7 +811,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                         frame.is_complex_multiplexed = True
 
             elif decoded.startswith("BO_TX_BU_ "):
-                regexp = re.compile(r"^BO_TX_BU_ ([0-9]+) *: *(.+) *;")
+                regexp = re.compile(r"^BO_TX_BU_ ([0-9]+) *: *([^ ].*);")
                 temp = regexp.match(decoded)
                 frame = get_frame_by_id(ArbitrationId.from_compound_integer(int(temp.group(1))))
                 for ecu_name in temp.group(2).split(','):
@@ -771,11 +922,11 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 if temp:
                     my_temp_list = temp.group(1).split(' ')
                     for ele in my_temp_list:
-                        if len(ele.strip()) > 1:
+                        if ele.strip():
                             db.ecus.append(Ecu(ele))
 
             elif decoded.startswith("VAL_ "):
-                regexp = re.compile(r"^VAL_ +(\d+)? *(\S+) +(.*) *;")
+                regexp = re.compile(r"^VAL_ +(?:(\d+) +)?(\S+) +((?:[^ ].*)?);")
                 temp = regexp.match(decoded)
                 if temp:
                     frame_id = temp.group(1)
@@ -804,15 +955,15 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                             logger.error("Error with Line: " + str(temp_list))
 
             elif decoded.startswith("VAL_TABLE_ "):
-                regexp = re.compile(r"^VAL_TABLE_ +(\S+) +(.*) *;")
+                regexp = re.compile(r"^VAL_TABLE_ +(\S+) +((?:[^ ].*)?);")
                 temp = regexp.match(decoded)
                 if temp:
                     table_name = temp.group(1)
-                    temp_list = temp.group(2).split('"')
+                    temp_list = list(canmatrix.utils.escape_aware_split(temp.group(2), '"'))
                     value_hash = {}
                     try:
                         for i in range(math.floor(len(temp_list) / 2)):
-                            val = temp_list[i * 2 + 1]
+                            val = temp_list[i * 2 + 1].replace('\\"', '"')
                             value_hash[temp_list[i * 2].strip()] = val.strip()
                     except:
                         logger.error("Error with Line: " + str(temp_list))
@@ -824,7 +975,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 substring = decoded[7:].strip()
                 define_type = substring[:3]
                 substring = substring[3:].strip()
-                pattern = r"^\"(.+?)\" +(.+); *"
+                pattern = r"^\"([^\"]+)\" +([^ ].*);"
                 regexp = re.compile(pattern)
                 regexp_raw = re.compile(pattern.encode(dbc_import_encoding))
                 temp = regexp.match(substring)
@@ -841,7 +992,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                         db.add_env_defines(temp.group(1), temp_raw.group(2).decode(dbc_import_encoding))
 
             elif decoded.startswith("BA_DEF_ "):
-                pattern = r"^BA_DEF_ +\"(.+?)\" +(.+) *;"
+                pattern = r"^BA_DEF_ +\"([^\"]+)\" +([^ ].*);"
                 regexp = re.compile(pattern)
                 regexp_raw = re.compile(pattern.encode(dbc_import_encoding))
                 temp = regexp.match(decoded)
@@ -855,23 +1006,23 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 tempba = regexp.match(decoded)
 
                 if tempba.group(1).strip().startswith("BO_ "):
-                    regexp = re.compile(r"^BA_ +\"(.+?)\" +BO_ +(\d+) +(.+) *; *")
+                    regexp = re.compile(r"^BA_ +\"([^\"]+)\" +BO_ +(\d+) +([^ ].*);")
                     temp = regexp.match(decoded)
                     get_frame_by_id(ArbitrationId.from_compound_integer(int(temp.group(2)))).add_attribute(
                         temp.group(1), temp.group(3))
                 elif tempba.group(1).strip().startswith("SG_ "):
-                    regexp = re.compile(r"^BA_ +\"(.+?)\" +SG_ +(\d+) +(\S+) +(.+) *; *")
+                    regexp = re.compile(r"^BA_ +\"([^\"]+)\" +SG_ +(\d+) +(\S+) +([^ ].*);")
                     temp = regexp.match(decoded)
                     if temp is not None:
                         get_frame_by_id(ArbitrationId.from_compound_integer(int(temp.group(2)))).signal_by_name(
                             temp.group(3)).add_attribute(temp.group(1), temp.group(4))
                 elif tempba.group(1).strip().startswith("EV_ "):
-                    regexp = re.compile(r"^BA_ +\"(.+?)\" +EV_ +(\S+) +(.*) *; *")
+                    regexp = re.compile(r"^BA_ +\"([^\"]+)\" +EV_ +(\S+) +((?:[^ ].*)?);")
                     temp = regexp.match(decoded)
                     if temp is not None:
                         db.add_env_attribute(temp.group(2), temp.group(1), temp.group(3))
                 elif tempba.group(1).strip().startswith("BU_ "):
-                    regexp = re.compile(r"^BA_ +\"(.*?)\" +BU_ +(\S+) +(.+) *; *")
+                    regexp = re.compile(r"^BA_ +\"([^\"]*)\" +BU_ +(\S+) +([^ ].*);")
                     temp = regexp.match(decoded)
                     ecu = db.ecu_by_name(temp.group(2))
                     if ecu is None:
@@ -886,19 +1037,18 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                     if temp:
                         db.add_attribute("BusType", f'"{temp.group(1)}"')
                 elif '"Baudrate"' in decoded:
-                    regexp = re.compile(r"^BA_ +\"Baudrate\" +(.+?) *; *")
+                    regexp = re.compile(r"^BA_ +\"Baudrate\" +([^ ;](?:[^;]*[^ ;])?) *;")
                     temp = regexp.match(decoded)
                     if temp:
                         db.add_attribute("Baudrate", f'{temp.group(1)}')
                 else:
-                    regexp = re.compile(
-                        r"^BA_ +\"([A-Za-z0-9\-_]+)\" +([\"\S\-\.]+) *; *")
+                    regexp = re.compile(r"^BA_ +\"([^\"]+)\" +([^ ].*);")
                     temp = regexp.match(decoded)
                     if temp:
                         db.add_attribute(temp.group(1), temp.group(2))
 
             elif decoded.startswith("SIG_GROUP_ "):
-                regexp = re.compile(r"^SIG_GROUP_ +(\S+) +(\S+) +(\S+) +\:(.*) *; *")
+                regexp = re.compile(r"^SIG_GROUP_ +(\S+) +(\S+) +(\S+) +\:(.*);")
                 temp = regexp.match(decoded)
                 frame = get_frame_by_id(ArbitrationId.from_compound_integer(int(temp.group(1))))
                 if frame is not None:
@@ -906,7 +1056,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                     frame.add_signal_group(temp.group(2), temp.group(3), signal_array)  # todo wrong annotation in canmatrix? Id is a string?
 
             elif decoded.startswith("SIG_VALTYPE_ "):
-                regexp = re.compile(r"^SIG_VALTYPE_ +(\S+) +(\S+)\s*\:(.*) *; *")
+                regexp = re.compile(r"^SIG_VALTYPE_ +(\S+) +([^\s:]+)\s*\:(.*);")
                 temp = regexp.match(decoded)
                 frame = get_frame_by_id(ArbitrationId.from_compound_integer(int(temp.group(1))))
                 if frame:
@@ -915,35 +1065,51 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
     #                SIG_VALTYPE_ 0 float : 1;
 
             elif decoded.startswith("BA_DEF_DEF_ "):
-                pattern = r"^BA_DEF_DEF_ +\"(.+?)\" +(.+?) *;"
+                pattern = r"^BA_DEF_DEF_ +\"([^\"]+)\" +([^ ;](?:[^;]*[^ ;])?) *;"
                 regexp = re.compile(pattern)
                 regexp_raw = re.compile(pattern.encode(dbc_import_encoding))
                 temp = regexp.match(decoded)
                 temp_raw = regexp_raw.match(l)
                 if temp:
                     db.add_define_default(temp.group(1),
-                                          temp_raw.group(2).decode(dbc_import_encoding))
+                                          unescape_quotes(temp_raw.group(2).decode(dbc_import_encoding)))
             elif decoded.startswith("SG_MUL_VAL_ "):
-                pattern = r"^SG_MUL_VAL_ +([0-9]+) +([\S\-]+) +([\S\-]+) +(.*) *; *"
+                pattern = r"^SG_MUL_VAL_ +([0-9]+) +([\S\-]+) +([\S\-]+) +((?:[^ ].*)?);"
                 regexp = re.compile(pattern)
                 temp = regexp.match(decoded)
-                if temp:
-                    frame_id = temp.group(1)
-                    signal_name = temp.group(2)
-                    muxer_for_signal = temp.group(3)
-                    mux_val_groups = temp.group(4).split(',')
-                    frame = get_frame_by_id(ArbitrationId.from_compound_integer(int(frame_id)))
-                    if frame is not None:
-                        signal = frame.signal_by_name(signal_name)
-                        frame.is_complex_multiplexed = True
-                        signal.muxer_for_signal = muxer_for_signal
-                        for muxVal in mux_val_groups:
-                            mux_val_min, mux_val_max = muxVal.split("-")
-                            mux_val_min_number = int(mux_val_min)
-                            mux_val_max_number = int(mux_val_max)
-                            signal.mux_val_grp.append([mux_val_min_number, mux_val_max_number])
+                if not temp:
+                    continue
+                frame_id = temp.group(1)
+                signal_name = temp.group(2)
+                muxer_for_signal = temp.group(3)
+                frame = get_frame_by_id(ArbitrationId.from_compound_integer(int(frame_id)))
+                if frame is None:
+                    raise ParseError("SG_MUL_VAL_ references unknown frame {} at line {}".format(frame_id, i))
+                signal = frame.signal_by_name(signal_name)
+                if signal is None:
+                    raise ParseError(
+                        "SG_MUL_VAL_ references unknown signal {} in frame {} at line {}".format(
+                            signal_name, frame_id, i))
+                parent = frame.signal_by_name(muxer_for_signal)
+                if parent is None or not parent.is_multiplexer:
+                    raise ParseError(
+                        "SG_MUL_VAL_ references unknown multiplexer {} at line {}".format(
+                            muxer_for_signal, i))
+                value_ranges = []
+                for value_range in temp.group(4).split(','):
+                    range_match = re.fullmatch(
+                        r"\s*([+-]?\d+)\s*-\s*([+-]?\d+)\s*", value_range)
+                    if not range_match:
+                        raise ParseError(
+                            "Invalid multiplexer range {!r} at line {}".format(value_range, i))
+                    value_ranges.append([int(range_match.group(1)), int(range_match.group(2))])
+                try:
+                    signal.add_multiplexer_condition(muxer_for_signal, value_ranges)
+                except ValueError as exc:
+                    raise ParseError("Invalid SG_MUL_VAL_ at line {}: {}".format(i, exc))
+                frame.is_complex_multiplexed = True
             elif decoded.startswith("EV_ "):
-                pattern = r"^EV_ +([\S\-\_]+?) *\: +([0-9]+) +\[([0-9.+\-eE]+)\|([0-9.+\-eE]+)\] +\"(.*?)\" +([0-9.+\-eE]+) +([0-9.+\-eE]+) +([\S\-]+?) +(.*); *"
+                pattern = r"^EV_ +([\S\-\_]+?) *\: +([0-9]+) +\[([0-9.+\-eE]+)\|([0-9.+\-eE]+)\] +\"([^\"]*)\" +([0-9.+\-eE]+) +([0-9.+\-eE]+) +([\S\-]+?) +((?:[^ ].*)?);"
                 regexp = re.compile(pattern)
                 temp = regexp.match(decoded)
 
@@ -961,7 +1127,9 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                                           "accessNodes": access_nodes, "values": {}})
 
         # else:
-        except:
+        except Exception as exc:
+            if isinstance(exc, ParseError):
+                raise
             print("error with line no: %d" % i)
             print(line)
 # Backtracking
@@ -972,12 +1140,15 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
             long_name = env_var["attributes"]["SystemEnvVarLongSymbol"][1:-1]
             del(env_var["attributes"]["SystemEnvVarLongSymbol"])
             db.env_vars[long_name] = db.env_vars.pop(env_var_name)
+    long_ecu_names = {}  # type: typing.Dict[str, str]
     for ecu in db.ecus:
         if ecu.attributes.get("SystemNodeLongSymbol", None) is not None:
-            ecu.name = ecu.attributes.get("SystemNodeLongSymbol")[1:-1]
+            long_name = ecu.attributes.get("SystemNodeLongSymbol")[1:-1]
+            long_ecu_names[ecu.name] = long_name
+            ecu.name = long_name
             ecu.del_attribute("SystemNodeLongSymbol")
+    replace_ecu_names(db, long_ecu_names)
     for frame in db.frames:
-        frame.cycle_time = int(float(frame.attributes.get("GenMsgCycleTime", 0)))
         if frame.attributes.get("SystemMessageLongSymbol", None) is not None:
             frame.name = frame.attributes.get("SystemMessageLongSymbol")[1:-1]
             frame.del_attribute("SystemMessageLongSymbol")
@@ -989,46 +1160,85 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
         #     frame.id -= 0x80000000
         #     frame.extended = 1
 
+        renamed_signals = {}
         for signal in frame.signals:
-            if "GenSigStartValue" in db.signal_defines \
-                    and db.signal_defines["GenSigStartValue"].defaultValue is not None:
-                default_value = float_factory(db.signal_defines["GenSigStartValue"].defaultValue)
-            else:
-                default_value = signal.phys2raw(None)
-            gen_sig_start_value = float_factory(signal.attributes.get("GenSigStartValue", default_value))
+            start_value = signal.attribute("GenSigStartValue", db=db)
+            try:
+                # STRING attributes are still in quotes here
+                gen_sig_start_value = float_factory(str(start_value).strip('"'))
+            except (ArithmeticError, ValueError):
+                # the attribute can be missing, empty or no number
+                gen_sig_start_value = float_factory(signal.phys2raw(None))
             signal.initial_value = (gen_sig_start_value * signal.factor) + signal.offset
-            signal.cycle_time = int(signal.attributes.get("GenSigCycleTime", 0))
             if signal.attribute("SystemSignalLongSymbol") is not None:
+                old_name = signal.name
                 signal.short_name = signal.name
                 signal.name = signal.attribute("SystemSignalLongSymbol")[1:-1]
                 signal.del_attribute("SystemSignalLongSymbol")
+                renamed_signals[old_name] = signal.name
+        for signal in frame.signals:
+            if signal.muxer_for_signal in renamed_signals:
+                signal.muxer_for_signal = renamed_signals[signal.muxer_for_signal]
+            for condition in signal.multiplexer_conditions:
+                if condition.parent in renamed_signals:
+                    condition.parent = renamed_signals[condition.parent]
     for define in db.global_defines:
         if db.global_defines[define].type == "STRING":
             if define in db.attributes:
-                db.attributes[define] = db.attributes[define][1:-1]
+                db.attributes[define] = unescape_quotes(db.attributes[define][1:-1])
     for define in db.ecu_defines:
         if db.ecu_defines[define].type == "STRING":
             for ecu in db.ecus:
                 if define in ecu.attributes:
-                    ecu.attributes[define] = ecu.attributes[define][1:-1]
+                    ecu.attributes[define] = unescape_quotes(ecu.attributes[define][1:-1])
     for define in db.frame_defines:
         if db.frame_defines[define].type == "STRING":
             for frame in db.frames:
                 if define in frame.attributes:
-                    frame.attributes[define] = frame.attributes[define][1:-1]
+                    frame.attributes[define] = unescape_quotes(frame.attributes[define][1:-1])
     for define in db.signal_defines:
         if db.signal_defines[define].type == "STRING":
             for frame in db.frames:
                 for signal in frame.signals:
                     if define in signal.attributes:
-                        signal.attributes[define] = signal.attributes[define][1:-1]
+                        signal.attributes[define] = unescape_quotes(signal.attributes[define][1:-1])
+    # read the cycle times after the quotes of STRING attributes are removed
+    for frame in db.frames:
+        frame.cycle_time = canmatrix.utils.decode_cycle_time(frame.attribute("GenMsgCycleTime", db=db))
+        for signal in frame.signals:
+            # no define default for signals: a GenSigCycleTime default would give signals
+            # a cycle time the file never specified and change effective_cycle_time
+            # (gcd over all cycle times) of frames that are correct today (#1087)
+            signal.cycle_time = canmatrix.utils.decode_cycle_time(signal.attributes.get("GenSigCycleTime", 0))
 
     db.enum_attribs_to_values()
+    frame_format_define = db.frame_defines.get("VFrameFormat")
+    if frame_format_define is not None and frame_format_define.type in ("INT", "HEX"):
+        if any(_get_frame_format(frame, db) for frame in db.frames):
+            logger.warning(
+                "VFrameFormat is defined as %s, not as ENUM. Interpreting the numbers in the standard ENUM order (%s)",
+                frame_format_define.type,
+                ", ".join("{}={}".format(number, name) for number, name in FRAME_FORMATS.items()))
     for frame in db.frames:
         frame.multiplex_signals()
-        if "_FD" in frame.attributes.get("VFrameFormat", ""):
+        roots = [
+            signal for signal in frame.signals
+            if signal.is_multiplexer
+            and not signal.get_multiplexer_conditions()
+            and signal.mux_val is None
+        ]
+        has_explicit_conditions = any(
+            signal.multiplexer_conditions for signal in frame.signals)
+        if has_explicit_conditions or (roots and (frame.is_complex_multiplexed or len(roots) > 1)):
+            try:
+                frame.validate_multiplexing()
+            except MultiplexValidationError as exc:
+                raise ParseError("Invalid multiplexing in frame {}: {}".format(frame.name, exc))
+        frame_format = _get_frame_format(frame, db)
+        if "_FD" in frame_format:
             frame.is_fd = True
-        if "J1939PG" in frame.attributes.get("VFrameFormat", ""):
+        # the identifiers of J1939 are always extended
+        if "J1939PG" in frame_format and frame.arbitration_id.extended:
             frame.is_j1939 = True
     db.update_ecu_list()
     db.del_ecu("Vector__XXX")
@@ -1046,6 +1256,6 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
     free_signals_dummy_frame = db.frame_by_name("VECTOR__INDEPENDENT_SIG_MSG")
     if free_signals_dummy_frame is not None and free_signals_dummy_frame.arbitration_id.id == 0x40000000:
         db.signals = free_signals_dummy_frame.signals
-        db.del_frame(free_signals_dummy_frame)
+        db.remove_frame(free_signals_dummy_frame)
 
     return db

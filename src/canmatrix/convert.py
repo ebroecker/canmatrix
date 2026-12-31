@@ -21,6 +21,7 @@
 
 import copy
 import logging
+import re
 import sys
 import typing
 from builtins import *
@@ -35,6 +36,14 @@ from canmatrix.ArbitrationId import ArbitrationId
 
 logger = logging.getLogger(__name__)
 sys.path.append('..')  # todo remove?
+
+
+def _parse_frame_id(value):  # type: (str) -> ArbitrationId
+    """Parse a decimal frame id. Ids over 11 bits are extended, the flag in bit 31 (as in dbc files) is optional."""
+    frame_id = int(value)
+    if frame_id >= ArbitrationId.compound_extended_mask:
+        return ArbitrationId(frame_id - ArbitrationId.compound_extended_mask, extended=True)
+    return ArbitrationId(frame_id, extended=frame_id > ArbitrationId.standard_id_mask)
 
 
 def convert_pdu_container_to_multiplexed(frame):  # type: (canmatrix.Frame) -> canmatrix.Frame
@@ -77,16 +86,24 @@ def convert(infile, out_file_name, **options):  # type: (str, str, **str) -> Non
         if options.get('ecus', False):
             ecu_list = options['ecus'].split(',')
             db = CanMatrix()
-            direction = None
+            wanted_ecus = []  # type: typing.List[str]
             for ecu in ecu_list:
+                direction = None
                 if ":" in ecu:
                     ecu, direction = ecu.split(":")
-                canmatrix.copy.copy_ecu_with_frames(ecu, dbs[name], db, rx=(direction != "tx"), tx=(direction != "rx"))
+                wanted_ecus += [wanted.name for wanted in dbs[name].glob_ecus(ecu)]
+                canmatrix.copy.copy_ecu_with_frames(
+                    ecu, dbs[name], db, rx=(direction != "tx"), tx=(direction != "rx"), direct_ecu_only=False)
+            # only after all ECUs are copied, a later one must keep its place as receiver
+            canmatrix.copy.delete_indirect_ecus(db, wanted_ecus)
         if options.get('frames', False):
             frame_list = options['frames'].split(',')
             db = CanMatrix() if db is None else db
             for frame_name in frame_list:
                 frame_to_copy = dbs[name].frame_by_name(frame_name)
+                if frame_to_copy is None:
+                    logger.error("frame %s not found", frame_name)
+                    continue
                 canmatrix.copy.copy_frame(frame_to_copy.arbitration_id, dbs[name], db)
         if options.get('signals', False):
             signal_list = options['signals'].split(',')
@@ -100,7 +117,8 @@ def convert(infile, out_file_name, **options):  # type: (str, str, **str) -> Non
         if 'merge' in options and options['merge'] is not None:
             merge_files = options['merge'].split(',')
             for database in merge_files:
-                merge_string = database.split(':')
+                # split only in front of an option like "frame=", not after a drive letter
+                merge_string = re.split(r":(?=\w+=)", database)
                 db_temp_list = canmatrix.formats.loadp(merge_string[0])
                 for dbTemp in db_temp_list:
                     if merge_string.__len__() == 1:
@@ -115,7 +133,10 @@ def convert(infile, out_file_name, **options):  # type: (str, str, **str) -> Non
                             canmatrix.copy.copy_ecu_with_frames(
                                 mergeOpt.split('=')[1], db_temp_list[dbTemp], db)
                         if mergeOpt.split('=')[0] == "frame":
-                            frame_to_copy = db_temp_list[name].frame_by_name(mergeOpt.split('=')[1])
+                            frame_to_copy = db_temp_list[dbTemp].frame_by_name(mergeOpt.split('=')[1])
+                            if frame_to_copy is None:
+                                logger.error("frame %s not found", mergeOpt.split('=')[1])
+                                continue
                             canmatrix.copy.copy_frame(frame_to_copy.arbitration_id, db_temp_list[dbTemp], db)
 
         if 'renameEcu' in options and options['renameEcu'] is not None:
@@ -136,7 +157,7 @@ def convert(infile, out_file_name, **options):  # type: (str, str, **str) -> Non
         if 'deleteFrame' in options and options['deleteFrame'] is not None:
             delete_frame_names = options['deleteFrame'].split(',')
             for frame_name in delete_frame_names:
-                db.del_frame(frame_name)
+                db.remove_frame(frame_name)
         if 'addFrameReceiver' in options and options['addFrameReceiver'] is not None:
             touples = options['addFrameReceiver'].split(',')
             for touple in touples:
@@ -155,11 +176,14 @@ def convert(infile, out_file_name, **options):  # type: (str, str, **str) -> Non
             change_tuples = options['changeFrameId'].split(',')
             for renameTuple in change_tuples:
                 old, new = renameTuple.split(':')
-                frame = db.frame_by_id(ArbitrationId(int(old)))
+                frame = db.frame_by_id(_parse_frame_id(old))
                 if frame is not None:
-                    frame.arbitration_id.id = int(new)
+                    new_id = _parse_frame_id(new)
+                    frame.arbitration_id.id = new_id.id
+                    if new_id.extended:
+                        frame.arbitration_id.extended = True
                 else:
-                    logger.error("frame with id {} not found", old)
+                    logger.error("frame with id %s not found", old)
 
         if 'setFrameFd' in options and options['setFrameFd'] is not None:
             fd_frame_list = options['setFrameFd'].split(',')
@@ -182,7 +206,7 @@ def convert(infile, out_file_name, **options):  # type: (str, str, **str) -> Non
                 if frame.size > int(options['skipLongDlc'])
             ]
             for frame in delete_frame_list:
-                db.del_frame(frame)
+                db.remove_frame(frame)
 
         if 'cutLongFrames' in options and options['cutLongFrames'] is not None:
             for frame in db.frames:
@@ -193,7 +217,7 @@ def convert(infile, out_file_name, **options):  # type: (str, str, **str) -> Non
                         if sig.get_startbit() + int(sig.size) > int(options['cutLongFrames'])*8
                     ]
                     for sig in delete_signal_list:
-                        frame.signals.remove(sig)
+                        frame.del_signal(sig)
                     frame.size = 0
                     frame.calc_dlc()
 
@@ -246,13 +270,13 @@ def convert(infile, out_file_name, **options):  # type: (str, str, **str) -> Non
         ]
         if options.get('ignorePduContainer'):
             for frame in frame_pdu_container_list:
-                db.del_frame(frame)
+                db.remove_frame(frame)
         else:
             # convert PDU contained frames to multiplexed frame
             for frame in frame_pdu_container_list:
                 logger.warning("%s converted to Multiplexed frame", frame.name)
                 new_frame = convert_pdu_container_to_multiplexed(frame)
-                db.del_frame(frame)
+                db.remove_frame(frame)
                 db.add_frame(new_frame)
 
         if options.get('signalNameFromAttrib') is not None:
@@ -289,7 +313,7 @@ def convert(infile, out_file_name, **options):  # type: (str, str, **str) -> Non
                     for signal in frame:
                         db.del_signal(signal)
                         logger.info("Deleted %s",(frame.name+"::"+signal.name))
-                    db.del_frame(frame)
+                    db.remove_frame(frame)
 
         # Check & Warn for Receiver Node against signals
         if options.get('checkSignalReceiver') is not None and options['checkSignalReceiver']:

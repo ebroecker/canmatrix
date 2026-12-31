@@ -24,7 +24,6 @@
 # The json and yaml formats both serialize this dict, so they describe the same
 # logical model and differ only in syntax.
 
-import decimal
 import typing
 
 import canmatrix
@@ -33,6 +32,15 @@ from canmatrix._canmatrix import CanMatrix, matrix_class
 from canmatrix.Ecu import Ecu
 from canmatrix.Frame import Frame
 from canmatrix.Signal import Signal
+
+
+def _exact(value):
+    # type: (typing.Any) -> typing.Any
+    """Convert a fraction to its shortest text, so that 0.1 does not become Decimal('0.1000000000000000055...').
+
+    A whole number is kept as it is, because its shortest text can be rounded: 1.152921504606847e+18 for 2**60.
+    """
+    return str(value) if isinstance(value, float) and not value.is_integer() else value
 
 
 def _start_bit(signal, motorola_bit_format):
@@ -70,8 +78,8 @@ def to_dict(db, export_all=False, native_types=False, motorola_bit_format="lsb",
                         start_little=True)] = {
                     "name": signal.name,
                     "bit_length": signal.size,
-                    "factor": signal.factor,
-                    "offset": signal.offset}
+                    "factor": float(signal.factor),
+                    "offset": float(signal.offset)}
             export_dict['messages'].append(
                 {"name": frame.name, "id": hex(frame.arbitration_id.id), "signals": signals})
 
@@ -91,11 +99,32 @@ def to_dict(db, export_all=False, native_types=False, motorola_bit_format="lsb",
                     "is_float": signal.is_float,
                     "is_ascii": signal.is_ascii,
                 })
+                if signal.is_multiplexer:
+                    symbolic_signals[-1]["is_multiplexer"] = True
+                if signal.multiplex is not None:
+                    symbolic_signals[-1]["multiplex"] = signal.multiplex
+                if signal.mux_val is not None:
+                    symbolic_signals[-1]["mux_value"] = signal.mux_val
+                if signal.muxer_for_signal is not None:
+                    symbolic_signals[-1]["muxer_for_signal"] = signal.muxer_for_signal
+                if signal.mux_val_grp:
+                    symbolic_signals[-1]["mux_val_grp"] = signal.mux_val_grp
+                if signal.multiplexer_conditions:
+                    symbolic_signals[-1]["multiplexer_conditions"] = [
+                        condition.to_dict() for condition in signal.multiplexer_conditions
+                    ]
             symbolic_frame = {"name": frame.name,
                               "id": hex(frame.arbitration_id.id) if frame_id_as_hex else int(frame.arbitration_id.id),
                               "is_extended_frame": frame.arbitration_id.extended,
                               "is_fd": frame.is_fd,
+                              "length": frame.size,
                               "signals": symbolic_signals}
+            if frame.is_complex_multiplexed:
+                symbolic_frame["is_complex_multiplexed"] = True
+            if frame.mux_names:
+                symbolic_frame["mux_names"] = frame.mux_names
+            if frame.is_multiplexed or frame.is_complex_multiplexed:
+                symbolic_frame["length"] = frame.size
             frame_attributes = {
                 attr: frame.attribute(attr)
                 for attr in additional_frame_columns
@@ -125,10 +154,10 @@ def to_dict(db, export_all=False, native_types=False, motorola_bit_format="lsb",
             export_dict['ecu_attributes'] = ecu_attributes
 
         for frame in db.frames:
-            frame_attributes = {attribute: frame.attribute(attribute, db=db) for attribute in db.frame_defines}
+            frame_attributes = dict(frame.attributes)
             symbolic_signals = []
             for signal in frame.signals:
-                attributes = {attribute: signal.attribute(attribute, db=db) for attribute in db.signal_defines}
+                attributes = dict(signal.attributes)
                 values = {key: signal.values[key] for key in signal.values}
                 start_bit = _start_bit(signal, motorola_bit_format)
 
@@ -167,6 +196,10 @@ def to_dict(db, export_all=False, native_types=False, motorola_bit_format="lsb",
                     symbolic_signal["muxer_for_signal"] = signal.muxer_for_signal
                 if signal.mux_val_grp:
                     symbolic_signal["mux_val_grp"] = signal.mux_val_grp
+                if signal.multiplexer_conditions:
+                    symbolic_signal["multiplexer_conditions"] = [
+                        condition.to_dict() for condition in signal.multiplexer_conditions
+                    ]
 
                 symbolic_signals.append(symbolic_signal)
 
@@ -177,6 +210,9 @@ def to_dict(db, export_all=False, native_types=False, motorola_bit_format="lsb",
                  "is_fd": frame.is_fd,
                  "signals": symbolic_signals,
                  "attributes": frame_attributes,
+                 "signal_groups": [{"name": sg.name, "id": sg.id,
+                                    "signals": [s.name for s in sg.signals]}
+                                   for sg in frame.signalGroups],
                  "comment": frame.comment,
                  "length": frame.size,
                  "is_complex_multiplexed": frame.is_complex_multiplexed,
@@ -238,6 +274,9 @@ def from_dict(data, **_options):
 
             new_frame.arbitration_id.extended = frame.get("is_extended_frame", False)
 
+            if "is_fd" in frame:
+                new_frame.is_fd = frame["is_fd"]
+
             if "attributes" in frame:
                 for k, v in frame["attributes"].items():
                     new_frame.add_attribute(k, v)
@@ -267,21 +306,27 @@ def from_dict(data, **_options):
                     is_signed=is_signed,
                     is_float=is_float,
                     is_ascii=is_ascii,
-                    factor=signal.get("factor", 1),
-                    offset=signal.get("offset", 0)
+                    factor=_exact(signal.get("factor", 1)),
+                    offset=_exact(signal.get("offset", 0))
                 )
 
                 if signal.get("min") is not None:
-                    new_signal.min = new_signal.float_factory(signal["min"])
+                    new_signal.min = new_signal.float_factory(_exact(signal["min"]))
 
-                if signal.get("max", False):
-                    new_signal.max = new_signal.float_factory(signal["max"])
+                if signal.get("max") is not None:
+                    new_signal.max = new_signal.float_factory(_exact(signal["max"]))
 
                 if signal.get("unit", False):
                     new_signal.unit = signal["unit"]
 
-                if signal.get("multiplex", False):
-                    new_signal.multiplex = signal["multiplex"]
+                if signal.get("multiplex") is not None:
+                    new_signal.multiplex = new_signal.multiplex_setter(signal["multiplex"])
+                if signal.get("is_multiplexer", False):
+                    new_signal.is_multiplexer = True
+                    if new_signal.multiplex is None:
+                        new_signal.multiplex = "Multiplexor"
+                if signal.get("mux_value") is not None:
+                    new_signal.mux_val = signal["mux_value"]
 
                 if signal.get("values", False):
                     for key in signal["values"]:
@@ -298,29 +343,42 @@ def from_dict(data, **_options):
                     new_signal.comments = signal["comments"]
 
                 if "initial_value" in signal:
-                    new_signal.initial_value = decimal.Decimal(signal["initial_value"])
+                    new_signal.initial_value = new_signal.float_factory(_exact(signal["initial_value"]))
 
                 if signal.get("receivers", False):
                     for ecu in signal["receivers"]:
                         new_signal.add_receiver(ecu)
                 for _attr in ("short_name", "type_label", "enumeration", "cycle_time",
-                              "calc_min_for_none", "calc_max_for_none"):
+                              "calc_min_for_none", "calc_max_for_none", "muxer_for_signal", "mux_val_grp"):
                     if _attr in signal:
                         setattr(new_signal, _attr, signal[_attr])
+
+                for condition in signal.get("multiplexer_conditions", []):
+                    new_signal.add_multiplexer_condition(
+                        condition["parent"], condition["value_ranges"])
 
                 if new_signal.is_little_endian is False:
                     new_signal.set_startbit(
                         new_signal.start_bit, bitNumbering=1, startLittle=True)
                 new_frame.add_signal(new_signal)
+
+            for group in frame.get("signal_groups", []):
+                new_frame.add_signal_group(group["name"], group["id"], group["signals"])
             db.add_frame(new_frame)
 
     _define_list = {"signal_defines": db.add_signal_defines, "frame_defines": db.add_frame_defines,
                     "global_defines": db.add_global_defines, "env_defines": db.add_env_defines,
                     "ecu_defines": db.add_ecu_defines}
+    _define_dicts = {"signal_defines": db.signal_defines, "frame_defines": db.frame_defines,
+                     "global_defines": db.global_defines, "env_defines": db.env_defines,
+                     "ecu_defines": db.ecu_defines}
     for define_type, fptr in _define_list.items():
         if define_type in data:
             for define in data[define_type]:
                 fptr(define['name'], define['define'])
+                default = define.get('default')
+                if default is not None:
+                    _define_dicts[define_type][define['name']].set_default(default)
 
     cm_import_list_dict = {'attributes': db.attributes, 'value_tables': db.value_tables, 'env_vars': db.env_vars}
 

@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import io
+import time
 import textwrap
 import string
 import pytest
@@ -63,6 +64,51 @@ def test_extra_whitespace_frame_define_roundtrips():
     canmatrix.formats.dump(matrix, out, "dbc")  # previously raised KeyError
     reloaded = canmatrix.formats.dbc.load(io.BytesIO(out.getvalue()))
     assert "VFrameFormat" in reloaded.frame_defines
+
+
+@pytest.mark.parametrize("definition, default, expected", [
+    ("INT 0 15", "0", {"Classic": "", "ClassicExtended": "", "Fd": "fd", "FdExtended": "fd", "J1939": "j1939",
+                       "Default": "", "DefaultExtended": ""}),
+    ("HEX 0 15", "15", {"Classic": "", "ClassicExtended": "", "Fd": "fd", "FdExtended": "fd", "J1939": "j1939",
+                        "Default": "fd", "DefaultExtended": "fd"}),
+    # the default cannot make a J1939 frame of a frame with a standard identifier
+    ("INT 0 15", "3", {"Classic": "", "ClassicExtended": "", "Fd": "fd", "FdExtended": "fd", "J1939": "j1939",
+                       "Default": "", "DefaultExtended": "j1939"}),
+    ('ENUM "StandardCAN","ExtendedCAN","reserved","J1939PG",' + '"reserved",' * 10 + '"StandardCAN_FD","ExtendedCAN_FD"',
+     '"J1939PG"', {"Classic": "", "ClassicExtended": "", "Fd": "fd", "FdExtended": "fd", "J1939": "j1939",
+                   "Default": "", "DefaultExtended": "j1939"}),
+])
+def test_frame_format_number_and_default(definition, default, expected, caplog):
+    frames = [("Classic", 1, 0), ("ClassicExtended", 0x80000001, 1), ("J1939", 0x98FEF100, 3), ("Fd", 2, 14),
+              ("FdExtended", 0x80000002, 15), ("Default", 3, None), ("DefaultExtended", 0x98FEF200, None)]
+    lines = ["BO_ {} {}: 8 Vector__XXX\n".format(arbitration_id, name) for name, arbitration_id, _ in frames]
+    lines.append('BA_DEF_ BO_ "VFrameFormat" {};'.format(definition))
+    lines.append('BA_DEF_DEF_ "VFrameFormat" {};'.format(default))
+    lines += ['BA_ "VFrameFormat" BO_ {} {};'.format(arbitration_id, frame_format)
+              for _, arbitration_id, frame_format in frames if frame_format is not None]
+
+    def frame_formats(matrix):
+        return {frame.name: "fd" * frame.is_fd + "j1939" * frame.is_j1939 for frame in matrix.frames}
+
+    matrix = canmatrix.formats.loads_flat("\n".join(lines), "dbc")
+    assert frame_formats(matrix) == expected
+    # one warning for the file, and none for an enumeration
+    warnings = [record.getMessage() for record in caplog.records if "VFrameFormat" in record.getMessage()]
+    assert len(warnings) == (0 if definition.startswith("ENUM") else 1)
+    assert all("defined as " + definition[:3] in warning and "3=J1939PG" in warning for warning in warnings)
+
+    out = io.BytesIO()
+    canmatrix.formats.dump(matrix, out, "dbc")
+    assert frame_formats(canmatrix.formats.loads_flat(out.getvalue(), "dbc")) == expected
+    # the file has numbers for all types of the attribute
+    exported = [line.split()[-1] for line in out.getvalue().decode().splitlines() if line.startswith('BA_ "VFrameFormat"')]
+    assert len(exported) == len(frames)
+    assert all(value.rstrip(";").isdigit() for value in exported)
+
+
+def test_unused_frame_format_number_has_no_warning(caplog):
+    canmatrix.formats.loads_flat('BO_ 1 Classic: 8 Vector__XXX\n\nBA_DEF_ BO_ "VFrameFormat" INT 0 15;\n', "dbc")
+    assert "VFrameFormat" not in caplog.text
 
 
 def test_new_symbols_section_roundtrips():
@@ -220,10 +266,45 @@ def test_long_envvar_name_imports():
             assert len(line.split()[1]) <= 32
             name_found = True
         if line.strip().startswith("BA_ "):
-            assert line.split()[3][1:-2] == long_envvar_name
+            assert line.split()[3] == long_envvar_name[:32]
+            assert line.split()[4][1:-2] == long_envvar_name
             long_name_found = True
     assert long_name_found is True
     assert name_found is True
+
+
+def test_quotes_in_unit_and_attributes():
+    matrix = canmatrix.CanMatrix()
+    matrix.add_ecu(canmatrix.Ecu("someEcu"))
+    frame = canmatrix.Frame("someFrame", arbitration_id=1, size=8, transmitters=["someEcu"])
+    frame.add_signal(canmatrix.Signal("Diameter", size=8, is_signed=False, unit='"', receivers=["someEcu"]))
+    matrix.add_frame(frame)
+    matrix.add_global_defines("Note", "STRING")
+    matrix.add_ecu_defines("Part", "STRING")
+    matrix.add_frame_defines("Text", "STRING")
+    matrix.add_signal_defines("Info", "STRING")
+    matrix.add_define_default("Info", 'no "info"')
+    matrix.add_attribute("Note", 'the "new" matrix')
+    matrix.ecus[0].add_attribute("Part", '3" display')
+    frame.add_attribute("Text", 'called "some"')
+    frame.signals[0].add_attribute("Info", 'size in "')
+
+    outdbc = io.BytesIO()
+    canmatrix.formats.dump(matrix, outdbc, "dbc")
+
+    text = outdbc.getvalue().decode("utf8")
+    assert r'[0|255] "\"" someEcu' in text
+    assert r'BA_DEF_DEF_ "Info" "no \"info\"";' in text
+    assert r'BA_ "Part" BU_ someEcu "3\" display";' in text
+    outdbc.seek(0)
+    loaded = canmatrix.formats.dbc.load(outdbc)
+    signal = loaded.frames[0].signals[0]
+    assert signal.unit == '"'
+    assert loaded.signal_defines["Info"].defaultValue == 'no "info"'
+    assert loaded.attributes["Note"] == 'the "new" matrix'
+    assert loaded.ecus[0].attributes["Part"] == '3" display'
+    assert loaded.frames[0].attributes["Text"] == 'called "some"'
+    assert signal.attributes["Info"] == 'size in "'
 
 
 def test_enum_with_comma():
@@ -341,22 +422,44 @@ def test_defines_with_spaces():
     assert matrix.ecus[0].attributes["Description X"] == "Some Some Text"
 
 
+def test_export_attributes_without_define():
+    dbc = io.BytesIO(textwrap.dedent(u'''\
+        BU_: someEcu
+
+        BO_ 1 someFrame: 8 someEcu
+         SG_ someSignal : 0|8@1+ (1,0) [0|255] "" someEcu
+
+        BA_ "Project" 7;
+        BA_ "Address" BU_ someEcu 1;
+        BA_ "Length" BO_ 1 2;
+        BA_ "Sensor" SG_ 1 someSignal 3;
+    ''').encode('utf-8'))
+    matrix = canmatrix.formats.dbc.load(dbc)
+
+    outdbc = io.BytesIO()
+    canmatrix.formats.dump(matrix, outdbc, "dbc")
+
+    outdbc.seek(0)
+    loaded = canmatrix.formats.dbc.load(outdbc)
+    assert loaded.attributes == {"Project": "7"}
+    assert loaded.ecus[0].attributes == {"Address": "1"}
+    assert loaded.frames[0].attributes == {"Length": "2"}
+    assert loaded.frames[0].signals[0].attributes == {"Sensor": "3"}
+    assert loaded.frame_defines["Length"].type == "STRING"
+
+
 def test_writing_complex_multiplex():
     db = CanMatrix()
-    frame = Frame("someFrame")
-    frame.is_complex_multiplexed = True
-    signal = Signal("mx")
-    signal.mux_val_max = 5
-    signal.mux_val_min = 1
-    signal.muxer_for_signal = 4
+    frame = Frame("someFrame", size=2, is_complex_multiplexed=True)
+    frame.add_signal(Signal(
+        "mux", start_bit=0, size=8, is_signed=False, multiplex="Multiplexor"))
+    signal = Signal("mx", start_bit=8, size=8, is_signed=False, multiplex=1)
+    signal.add_multiplexer_condition("mux", [[1, 5]])
     frame.add_signal(signal)
     db.add_frame(frame)
     outdbc = io.BytesIO()
     canmatrix.formats.dump(db, outdbc, "dbc")
-    for line in outdbc.getvalue().decode('utf8').split('\n'):
-        if "SG_MUL_VAL" in line:
-            return 
-    assert False
+    assert b"SG_MUL_VAL_ 0 mx mux 1-5;" in outdbc.getvalue()
 
 
 def test_defines_with_special_cars():
@@ -427,6 +530,28 @@ def test_attributes_with_spaces_before_semicolumn():
     assert matrix.frames[1].attribute("someAttribute", matrix) == 'asd'
 
 
+@pytest.mark.parametrize("name, value", [
+    ("Manufacturer", "Example Company"),
+    ("Version", "1.0; released"),
+    ("Remark", 'the "new" bus'),
+    ("Net.Name", "Body"),
+    ("Net Name", "Body"),
+])
+def test_network_attribute_with_spaces(name, value):
+    dbc = io.BytesIO(textwrap.dedent(u'''\
+    BO_ 8 Frame_1: 8 Vector__XXX
+    BA_DEF_ "{0}" STRING ;
+    BA_ "{0}" "{1}";
+    ''').format(name, value).encode('utf-8'))
+    matrix = canmatrix.formats.dbc.load(dbc, dbcImportEncoding="utf8")
+    assert matrix.attributes[name] == value
+
+    out_file = io.BytesIO()
+    canmatrix.formats.dump(matrix, out_file, "dbc")
+    matrix = canmatrix.formats.loads_flat(out_file.getvalue(), import_type="dbc")
+    assert matrix.attributes[name] == value
+
+
 def test_cycle_time_handling():
     dbc = io.BytesIO(textwrap.dedent(u'''\
         BO_ 17 Frame_1: 8 Vector__XXX
@@ -460,6 +585,136 @@ def test_cycle_time_handling():
 
     outdbc = io.BytesIO()
     canmatrix.formats.dump({"aa":matrix}, outdbc, "kcd")
+
+
+CYCLE_TIME_DEFAULTS = textwrap.dedent(u'''\
+    BO_ 1 Default: 8 Vector__XXX
+     SG_ sig1 : 0|8@1+ (1,0) [0|0] "" Vector__XXX
+     SG_ sig2 : 8|8@1+ (1,0) [0|0] "" Vector__XXX
+
+    BO_ 2 Own: 8 Vector__XXX
+     SG_ sig1 : 0|8@1+ (1,0) [0|0] "" Vector__XXX
+
+    BO_ 3 Zero: 8 Vector__XXX
+     SG_ sig1 : 0|8@1+ (1,0) [0|0] "" Vector__XXX
+
+    BA_DEF_ BO_ "GenMsgCycleTime" INT 0 65535;
+    BA_DEF_ SG_ "GenSigCycleTime" INT 0 65535;
+    BA_DEF_DEF_ "GenMsgCycleTime" 100;
+    BA_DEF_DEF_ "GenSigCycleTime" 50;
+    BA_ "GenMsgCycleTime" BO_ 2 20;
+    BA_ "GenMsgCycleTime" BO_ 3 0;
+    BA_ "GenSigCycleTime" SG_ 1 sig2 10;
+    BA_ "GenSigCycleTime" SG_ 3 sig1 0;
+''')
+
+
+def _cycle_times(matrix):
+    return {frame.name: [frame.cycle_time] + [signal.cycle_time for signal in frame.signals] for frame in matrix.frames}
+
+
+def test_cycle_time_from_default():
+    matrix = canmatrix.formats.loads_flat(CYCLE_TIME_DEFAULTS, "dbc")
+
+    # the frame default applies (#1082), the signal default does not (#1087):
+    # signals without an own GenSigCycleTime keep a cycle time of 0
+    assert _cycle_times(matrix) == {"Default": [100, 0, 10], "Own": [20, 0], "Zero": [0, 0]}
+
+
+@pytest.mark.parametrize("export_type", ["dbc", "dbf"])
+def test_export_cycle_time_with_default(export_type):
+    matrix = canmatrix.formats.loads_flat(CYCLE_TIME_DEFAULTS, "dbc")
+
+    out = io.BytesIO()
+    canmatrix.formats.dump(matrix, out, export_type)
+    exported = canmatrix.formats.loads_flat(out.getvalue(), export_type)
+    # the default is enough for the first frame
+    assert "GenMsgCycleTime" not in exported.frame_by_name("Default").attributes
+    assert _cycle_times(exported) == _cycle_times(matrix)
+
+    matrix.frame_by_name("Default").cycle_time = 0
+    matrix.frame_by_name("Own").cycle_time = 100
+    matrix.frame_by_name("Own").signals[0].cycle_time = 0
+    matrix.frame_by_name("Zero").cycle_time = 5
+    out = io.BytesIO()
+    canmatrix.formats.dump(matrix, out, export_type)
+    exported = canmatrix.formats.loads_flat(out.getvalue(), export_type)
+    assert _cycle_times(exported) == {"Default": [0, 0, 10], "Own": [100, 0], "Zero": [5, 0]}
+
+
+def test_gensigcycletime_default_ignored():
+    """Phase-1-Nachweis zu #1087: ein GenSigCycleTime-Default (BA_DEF_DEF_) darf
+    Signalen ohne eigene BA_-Zeile keine Zykluszeit geben.
+
+    Gemessen auf development mit #1082 (vor diesem Fix): das Signal bekam
+    cycle_time 100 statt 0, und effective_cycle_time kippte per gcd von 30
+    auf 10 (gcd(30, 100)), obwohl Frame und Datei unveraendert korrekt waren.
+    """
+    dbc = textwrap.dedent(u'''\
+        BO_ 256 Status: 8 Vector__XXX
+         SG_ Speed : 0|8@1+ (1,0) [0|255] "" Vector__XXX
+
+        BO_ 257 Slow: 8 Vector__XXX
+         SG_ Speed : 0|8@1+ (1,0) [0|255] "" Vector__XXX
+
+        BO_ 258 Defaulted: 8 Vector__XXX
+         SG_ Speed : 0|8@1+ (1,0) [0|255] "" Vector__XXX
+
+        BA_DEF_ BO_ "GenMsgCycleTime" INT 0 65535;
+        BA_DEF_ SG_ "GenSigCycleTime" INT 0 65535;
+        BA_DEF_DEF_ "GenMsgCycleTime" 100;
+        BA_DEF_DEF_ "GenSigCycleTime" 100;
+        BA_ "GenMsgCycleTime" BO_ 256 10;
+        BA_ "GenMsgCycleTime" BO_ 257 30;
+    ''')
+    matrix = canmatrix.formats.loads_flat(dbc, "dbc")
+
+    status = matrix.frame_by_name("Status")
+    assert status.cycle_time == 10
+    assert status.signals[0].cycle_time == 0
+    assert status.effective_cycle_time == 10
+
+    # gcd(30, 100) waere 10: ohne Fix aenderte der Signal-Default die
+    # effective_cycle_time eines korrekten Frames
+    slow = matrix.frame_by_name("Slow")
+    assert slow.cycle_time == 30
+    assert slow.signals[0].cycle_time == 0
+    assert slow.effective_cycle_time == 30
+
+    # Kernfeature aus #1082 bleibt: Frame ohne eigene Zeile bekommt den Default
+    defaulted = matrix.frame_by_name("Defaulted")
+    assert defaulted.cycle_time == 100
+    assert defaulted.signals[0].cycle_time == 0
+
+
+@pytest.mark.parametrize("define, default", [
+    ('ENUM "NoCycle","Fast"', '"NoCycle"'),
+    ('STRING', '"unknown"'),
+])
+def test_cycle_time_ignores_a_default_without_a_number(define, default):
+    """Guard aus #1087: ein nicht-numerischer Define-Default ergibt 0, kein Crash."""
+    dbc = textwrap.dedent(u'''\
+        BO_ 17 Frame_1: 8 Vector__XXX
+         SG_ sig1 : 0|8@1- (1,0) [0|0] "" Vector__XXX
+
+        BA_DEF_ BO_ "GenMsgCycleTime" {};
+        BA_DEF_DEF_ "GenMsgCycleTime" {};
+    ''').format(define, default)
+    matrix = canmatrix.formats.loads_flat(dbc, "dbc")
+    assert matrix.frames[0].cycle_time == 0
+
+
+@pytest.mark.parametrize("default", ['', 'BA_DEF_DEF_ "GenMsgCycleTime" "";'])
+def test_cycle_time_without_usable_default(default):
+    matrix = canmatrix.formats.loads_flat(textwrap.dedent(u'''\
+        BO_ 1 Frame_1: 8 Vector__XXX
+         SG_ sig1 : 0|8@1+ (1,0) [0|0] "" Vector__XXX
+
+        BA_DEF_ BO_ "GenMsgCycleTime" STRING ;
+        {}
+    ''').format(default), "dbc")
+
+    assert matrix.frames[0].cycle_time == 0
 
 
 def test_keep_cycle_time_defines():
@@ -575,6 +830,25 @@ def test_escaped_quotes():
     assert matrix.frames[0].signals[0].values[2] == r'string with "escaped" double quotes'
 
 
+def test_escaped_quotes_in_value_table():
+    dbc = io.BytesIO(textwrap.dedent(r'''
+        VAL_TABLE_ Gear 0 "neutral" 1 "say \"one\"" 2 "two";
+        ''').encode('utf-8'))
+    matrix = canmatrix.formats.dbc.load(dbc, dbcImportEncoding="utf8")
+    assert matrix.value_tables["Gear"] == {0: "neutral", 1: 'say "one"', 2: "two"}
+
+
+def test_value_table_with_quotes_round_trip():
+    matrix = CanMatrix()
+    matrix.add_value_table("Gear", {0: "neutral", 1: 'say "one"'})
+    outdbc = io.BytesIO()
+    canmatrix.formats.dump(matrix, outdbc, "dbc")
+    assert b'1 "say \\"one\\""' in outdbc.getvalue()
+
+    reloaded = canmatrix.formats.dbc.load(io.BytesIO(outdbc.getvalue()), dbcImportEncoding="utf8")
+    assert reloaded.value_tables["Gear"] == {0: "neutral", 1: 'say "one"'}
+
+
 def test_float_cycle_time():
     dbc = io.BytesIO(textwrap.dedent(u'''\
         BO_ 17 Frame_1: 8 Vector__XXX
@@ -676,6 +950,115 @@ def test_no_initial_value():
 #    assert matrix.frames[0].signals[0].initial_value == 10
 
 
+def test_start_value_of_every_signal():
+    db = CanMatrix()
+    frame = Frame("Msg", arbitration_id=0x123, size=8)
+    for number, initial_value in enumerate([0, -10, 5]):
+        frame.add_signal(Signal("Sig{}".format(number), start_bit=8 * number, size=8, is_signed=False,
+                                offset=-40, initial_value=initial_value))
+    db.add_frame(frame)
+
+    outdbc = io.BytesIO()
+    canmatrix.formats.dump(db, outdbc, "dbc")
+
+    lines = [line for line in outdbc.getvalue().decode("utf8").splitlines() if line.startswith("BA_ ")]
+    assert lines == ['BA_ "GenSigStartValue" SG_ 291 Sig{} {};'.format(*item) for item in enumerate([40, 30, 45])]
+    signals = canmatrix.formats.loads_flat(outdbc.getvalue(), "dbc").frames[0].signals
+    assert [signal.initial_value for signal in signals] == [0, -10, 5]
+
+
+@pytest.mark.parametrize("default", ["", 'BA_DEF_DEF_ "GenSigStartValue" 10;'])
+def test_changed_start_value(default):
+    dbc = textwrap.dedent(u'''\
+        BO_ 1 Msg: 8 Vector__XXX
+         SG_ Own : 0|8@1+ (0.5,-20) [-20|100] "" Vector__XXX
+         SG_ Default : 8|8@1+ (0.5,-20) [-20|100] "" Vector__XXX
+
+        BA_DEF_ SG_ "GenSigStartValue" FLOAT 0 255;
+        {}
+        BA_ "GenSigStartValue" SG_ 1 Own 50;
+    ''').format(default)
+
+    def export(matrix):
+        out = io.BytesIO()
+        canmatrix.formats.dump(matrix, out, "dbc")
+        return out.getvalue()
+
+    matrix = canmatrix.formats.loads_flat(dbc, "dbc")
+    own, other = matrix.frames[0].signals
+    assert (own.initial_value, other.initial_value) == (5, -15 if default else 0)
+    # the default of the attribute is enough for a signal that nobody changed
+    assert (b"SG_ 1 Default" in export(matrix)) == (not default)
+
+    # -20 has the raw value 0
+    for start_values in ((30, 40), (-20, -20), (-15, 5)):
+        own.initial_value, other.initial_value = start_values
+        signals = canmatrix.formats.loads_flat(export(matrix), "dbc").frames[0].signals
+        assert tuple(signal.initial_value for signal in signals) == start_values
+
+
+def test_start_value_with_raw_value_zero():
+    db = CanMatrix()
+    frame = Frame("Msg", arbitration_id=0x123, size=8)
+    frame.add_signal(Signal("Temp", size=8, is_signed=False, offset=-40, initial_value=-40))
+    db.add_frame(frame)
+
+    out = io.BytesIO()
+    canmatrix.formats.dump(db, out, "dbc")
+
+    assert b'BA_ "GenSigStartValue" SG_ 291 Temp 0;' in out.getvalue()
+    assert canmatrix.formats.loads_flat(out.getvalue(), "dbc").frames[0].signals[0].initial_value == -40
+
+
+@pytest.mark.parametrize("default", [None, "", "5", "unknown"])
+@pytest.mark.parametrize("value", ["", "n/a", "0x10", "7"])
+def test_keep_start_value_attribute(default, value):
+    db = CanMatrix()
+    frame = Frame("Msg", arbitration_id=0x123, size=8)
+    signal = Signal("Sig", size=8, is_signed=False)
+    signal.add_attribute("GenSigStartValue", value)
+    frame.add_signal(signal)
+    db.add_frame(frame)
+    db.add_signal_defines("GenSigStartValue", "STRING")
+    if default is not None:
+        db.add_define_default("GenSigStartValue", default)
+
+    out = io.BytesIO()
+    canmatrix.formats.dump(db, out, "dbc")
+    assert 'BA_ "GenSigStartValue" SG_ 291 Sig "{}";'.format(value) in out.getvalue().decode("utf8")
+
+    signal.initial_value = 20
+    out = io.BytesIO()
+    canmatrix.formats.dump(db, out, "dbc")
+    assert 'BA_ "GenSigStartValue" SG_ 291 Sig "20";' in out.getvalue().decode("utf8")
+    assert canmatrix.formats.loads_flat(out.getvalue(), "dbc").frames[0].signals[0].initial_value == 20
+
+
+def test_start_value_that_is_no_number_from_dbf():
+    dbf = textwrap.dedent(u'''\
+        [START_MSG] Msg,291,8,1,1,S,testBU
+        [START_SIGNALS] Sig,8,1,0,U,255,0,1,0,1,,,
+        [END_MSG]
+        [START_PARAM]
+        [START_PARAM_SIG]
+        "GenSigStartValue",STRING,
+        [END_PARAM_SIG]
+        [END_PARAM]
+        [START_PARAM_VAL]
+        [START_PARAM_SIG_VAL]
+        291,S,Sig,"GenSigStartValue",n/a
+        [END_PARAM_SIG_VAL]
+        [END_PARAM_VAL]
+    ''')
+    matrix = canmatrix.formats.loads_flat(dbf.encode("utf-8"), "dbf")
+
+    out = io.BytesIO()
+    canmatrix.formats.dump(matrix, out, "dbc")
+
+    assert b'BA_ "GenSigStartValue" SG_ 291 Sig "n/a";' in out.getvalue()
+    assert canmatrix.formats.loads_flat(out.getvalue(), "dbc").frames[0].signals[0].initial_value == 0
+
+
 def test_int_attribute_zero():
     db = CanMatrix()
     frame = Frame("some Frame")
@@ -723,6 +1106,31 @@ def test_env_var_with_val():
     assert var['values']['1'] == 'off'
 
 
+def test_export_env_var_attributes_and_values():
+    dbc = io.BytesIO(textwrap.dedent(u'''\
+        EV_ Temperature: 1 [-40|125] "degC" 20 3 DUMMY_NODE_VECTOR0 Vector__XXX;
+        BA_DEF_ EV_ "Kind" STRING ;
+        BA_DEF_ EV_ "Priority" INT 0 10;
+        BA_DEF_DEF_ "Priority" 5;
+        BA_ "Kind" EV_ Temperature "outside sensor";
+        BA_ "Priority" EV_ Temperature 7;
+        VAL_ Temperature 126 "not \\"valid\\"" 127 "error" ;
+    ''').encode('utf-8'))
+    matrix = canmatrix.formats.dbc.load(dbc)
+
+    outdbc = io.BytesIO()
+    canmatrix.formats.dump(matrix, outdbc, "dbc")
+
+    lines = outdbc.getvalue().decode('utf8').splitlines()
+    assert 'BA_DEF_DEF_ "Priority" 5;' in lines
+    assert 'BA_ "Kind" EV_ Temperature "outside sensor";' in lines
+    assert 'BA_ "Priority" EV_ Temperature 7;' in lines
+    outdbc.seek(0)
+    env_vars = canmatrix.formats.dbc.load(outdbc).env_vars
+    assert env_vars == matrix.env_vars
+    assert env_vars["Temperature"]["values"] == {'126': 'not "valid"', '127': 'error'}
+
+
 def test_ecu_attribute_for_unknown_ecu():
     # "BA_" for an ECU not listed in "BU_:" - attribute must not get lost (#827)
     dbc = io.BytesIO(textwrap.dedent(u'''\
@@ -739,3 +1147,237 @@ def test_ecu_attribute_for_unknown_ecu():
     assert ecu.attribute("Node Address") is not None
 
     
+def test_signal_line_with_many_spaces_is_parsed_fast():
+    # a "SG_" line with many spaces and no ':' must not cause catastrophic
+    # regex backtracking while loading (#951)
+    payload = b'VERSION ""\nBS_:\nBU_: E\nBO_ 100 M: 8 E\n SG_ ' + b' ' * 300 + b'x\n'
+
+    start = time.perf_counter()
+    matrix = canmatrix.formats.dbc.load(io.BytesIO(payload), dbcImportEncoding="utf8")
+    elapsed = time.perf_counter() - start
+
+    assert elapsed < 1.0
+    assert len(matrix.frames[0].signals) == 0
+
+
+@pytest.mark.parametrize("indicator, is_multiplexer, multiplex, mux_val", [
+    ("M", True, "Multiplexor", None),
+    ("m0", False, 0, 0),
+    ("m1M", True, "Multiplexor", 1),
+])
+def test_multiplexer_indicator_in_signal_line(indicator, is_multiplexer, multiplex, mux_val):
+    dbc = io.BytesIO(textwrap.dedent(u'''\
+    BO_ 123 someFrame: 8 someOtherEcu
+     SG_ someSignal {} : 8|8@1+ (1,0) [0|9] ""  CCL_TEST
+    ''').format(indicator).encode('utf-8'))
+
+    matrix = canmatrix.formats.dbc.load(dbc, dbcImportEncoding="utf8")
+
+    signal = matrix.frames[0].signal_by_name("someSignal")
+    assert signal is not None
+    assert signal.is_multiplexer == is_multiplexer
+    assert signal.multiplex == multiplex
+    assert signal.mux_val == mux_val
+    assert signal.start_bit == 8
+    assert signal.size == 8
+    assert signal.receivers == ["CCL_TEST"]
+
+
+@pytest.mark.parametrize("line", [
+    b'BO_ 200 ' + b':' * 20000,
+    b'BA_DEF_ ' + b'" ' * 20000,
+    b'BA_DEF_ SG_ ' + b'" ' * 20000,
+    b'BA_DEF_DEF_ ' + b'" ' * 20000,
+    b'BA_ "a" BO_ 100 1' + b' " BO_ 100 1' * 5000,
+    b'BA_DEF_ "a" INT' + b' ' * 100000 + b'x',
+    b'BA_DEF_DEF_ "a" 1' + b' ' * 100000 + b'x',
+    b'BA_ "Baudrate" 1' + b' ' * 100000 + b'x',
+    b'VAL_ ' + b'1' * 40000,
+    b'VAL_ 100 s 0 "a"' + b' ' * 100000 + b'x',
+    b'VAL_TABLE_ t 0 "a"' + b' ' * 100000 + b'x',
+    b'BO_TX_BU_ 100 : E' + b' ' * 100000 + b'x',
+    b'SIG_GROUP_ 100 g 1 : s' + b' ' * 100000 + b'x',
+    b'SG_MUL_VAL_ 100 s m 1-1' + b' ' * 100000 + b'x',
+    b'BO_TX_BU_ 100 : ' + b' ' * 100000 + b'x',
+    b'VAL_ 100 s ' + b' ' * 100000 + b'x',
+    b'VAL_TABLE_ t ' + b' ' * 100000 + b'x',
+    b'BA_DEF_ "a" ' + b' ' * 100000 + b'x',
+    b'BA_DEF_ BO_ "a" ' + b' ' * 100000 + b'x',
+    b'BA_ "a" BO_ 100 ' + b' ' * 100000 + b'x',
+    b'BA_ "a" SG_ 100 s ' + b' ' * 100000 + b'x',
+    b'BA_ "a" BU_ E ' + b' ' * 100000 + b'x',
+    b'BA_ "a" ' + b' ' * 100000 + b'x',
+    b'SG_MUL_VAL_ 100 s m ' + b' ' * 100000 + b'x',
+    b'SIG_VALTYPE_ 100 s' + b':' * 40000,
+    b'EV_ a: 0 [0|1] "" 0 1 x ' + b' ' * 100000 + b'x',
+    b'EV_ a: 0 [0|1] ""' + b'" 1 1 x ' * 10000,
+    # pytest writes the id to an environment variable, which is limited to 32767 characters on Windows
+], ids=lambda line: line[:24].decode())
+def test_long_lines_without_semicolon_are_parsed_fast(line):
+    # lines without the closing ';' must not cause polynomial regex
+    # backtracking while loading (see also #951)
+    payload = b'VERSION ""\nBS_:\nBU_: E\nBO_ 100 M: 8 E\n SG_ s : 0|8@1+ (1,0) [0|1] "" E\n' + line + b'\n'
+
+    start = time.perf_counter()
+    matrix = canmatrix.formats.dbc.load(io.BytesIO(payload), dbcImportEncoding="utf8")
+    elapsed = time.perf_counter() - start
+
+    assert elapsed < 1.0
+    assert matrix.frames[0].name == "M"
+
+
+def test_define_default_and_baudrate_ignore_spaces_before_semicolon():
+    dbc = io.BytesIO(textwrap.dedent(u'''\
+    BA_DEF_ BO_ "GenMsgCycleTime" INT 0 65535 ;
+    BA_DEF_DEF_ "GenMsgCycleTime" 100   ;
+    BA_ "Baudrate" 500000   ;
+    ''').encode('utf-8'))
+
+    matrix = canmatrix.formats.dbc.load(dbc, dbcImportEncoding="utf8")
+
+    assert matrix.frame_defines["GenMsgCycleTime"].defaultValue == "100"
+    assert matrix.attributes["Baudrate"] == "500000"
+
+
+def test_ecu_with_one_letter_name_keeps_comment_and_attribute():
+    dbc = io.BytesIO(textwrap.dedent(u'''\
+    BU_: A GW
+    CM_ BU_ A "engine controller";
+    BA_DEF_ BU_ "NodeAddress" INT 0 255;
+    BA_ "NodeAddress" BU_ A 7;
+    ''').encode('utf-8'))
+
+    matrix = canmatrix.formats.dbc.load(dbc, dbcImportEncoding="utf8")
+
+    assert [ecu.name for ecu in matrix.ecus] == ["A", "GW"]
+    assert matrix.ecu_by_name("A").comment == "engine controller"
+    assert matrix.ecu_by_name("A").attribute("NodeAddress") == "7"
+
+
+def test_long_ecu_name_is_used_for_transmitters_and_receivers():
+    dbc = io.BytesIO(textwrap.dedent(u'''\
+    BU_: Short_Gateway_Name Short_Display_Name OTHER
+    BO_ 1 Speed: 1 Short_Gateway_Name
+     SG_ Value : 0|8@1+ (1,0) [0|0] "" Short_Display_Name,OTHER
+    BO_TX_BU_ 1 : Short_Gateway_Name,OTHER;
+    EV_ Mode: 0 [0|1] "" 0 1 DUMMY_NODE_VECTOR0 Short_Gateway_Name;
+    BA_DEF_ BU_ "SystemNodeLongSymbol" STRING ;
+    BA_ "SystemNodeLongSymbol" BU_ Short_Gateway_Name "Gateway_with_a_name_of_more_than_32_characters";
+    BA_ "SystemNodeLongSymbol" BU_ Short_Display_Name "Display_with_a_name_of_more_than_32_characters";
+    ''').encode('utf-8'))
+    gateway = "Gateway_with_a_name_of_more_than_32_characters"
+    display = "Display_with_a_name_of_more_than_32_characters"
+
+    matrix = canmatrix.formats.dbc.load(dbc, dbcImportEncoding="utf8")
+
+    assert [ecu.name for ecu in matrix.ecus] == [gateway, display, "OTHER"]
+    frame = matrix.frames[0]
+    assert frame.transmitters == [gateway, "OTHER"]
+    assert frame.receivers == [display, "OTHER"]
+    assert frame.signals[0].receivers == [display, "OTHER"]
+    assert matrix.env_vars["Mode"]["accessNodes"] == [gateway]
+
+
+def test_long_ecu_names_with_same_start_are_exported_with_unique_short_names():
+    sender = "Battery_management_controller_unit_front"
+    receiver = "Battery_management_controller_unit_rear"
+    assert sender[:32] == receiver[:32]
+    matrix = canmatrix.CanMatrix()
+    matrix.add_ecu(Ecu(sender))
+    matrix.add_ecu(Ecu(receiver))
+    frame = Frame("Status", arbitration_id=1, size=1, transmitters=[sender])
+    frame.add_signal(Signal("Value", size=8, receivers=[receiver]))
+    matrix.add_frame(frame)
+
+    outdbc = io.BytesIO()
+    canmatrix.formats.dump(matrix, outdbc, "dbc")
+
+    lines = [line.split() for line in outdbc.getvalue().decode("iso-8859-1").splitlines()]
+    nodes = next(line[1:] for line in lines if line[:1] == ["BU_:"])
+    assert len(set(nodes)) == 2
+    assert all(len(name) <= 32 for name in nodes)
+    assert next(line[-1] for line in lines if line[:1] == ["BO_"]) == nodes[0]
+    assert next(line[-1] for line in lines if line[:1] == ["SG_"]) == nodes[1]
+
+    outdbc.seek(0)
+    loaded = canmatrix.formats.dbc.load(outdbc)
+    assert [ecu.name for ecu in loaded.ecus] == [sender, receiver]
+    assert loaded.frames[0].transmitters == [sender]
+    assert loaded.frames[0].signals[0].receivers == [receiver]
+
+
+def test_free_signals_frame_keeps_its_id():
+    dbc = io.BytesIO(textwrap.dedent(u'''\
+    BO_ 3221225472 VECTOR__INDEPENDENT_SIG_MSG: 0 Vector__XXX
+     SG_ loaded : 0|8@1+ (1,0) [0|255] "" Vector__XXX
+
+    CM_ SG_ 3221225472 loaded "a comment";
+    ''').encode('utf-8'))
+    matrix = canmatrix.formats.dbc.load(dbc)
+    matrix.add_signal(Signal("added", size=8))
+
+    outdbc = io.BytesIO()
+    canmatrix.formats.dump(matrix, outdbc, "dbc")
+
+    lines = outdbc.getvalue().decode("iso-8859-1").splitlines()
+    assert [line for line in lines if line.startswith("BO_ ")] == [
+        "BO_ 3221225472 VECTOR__INDEPENDENT_SIG_MSG: 0 Vector__XXX"]
+    assert [line.split()[1] for line in lines if line.startswith(" SG_ ")] == ["loaded", "added"]
+    assert 'CM_ SG_ 3221225472 loaded "a comment";' in lines
+
+
+def test_string_cycle_times_are_read_without_quotes():
+    dbc = io.BytesIO(textwrap.dedent(u'''\
+    BO_ 1 testFrame1: 1 TEST_ECU
+     SG_ someSignal : 0|8@1+ (1,0) [0|255] "" CCL_TEST
+
+    BA_DEF_ BO_ "GenMsgCycleTime" STRING ;
+    BA_DEF_ SG_ "GenSigCycleTime" STRING ;
+    BA_ "GenMsgCycleTime" BO_ 1 "100";
+    BA_ "GenSigCycleTime" SG_ 1 someSignal "50";
+    ''').encode('utf-8'))
+    matrix = canmatrix.formats.dbc.load(dbc)
+
+    assert matrix.frames[0].cycle_time == 100
+    assert matrix.frames[0].signals[0].cycle_time == 50
+
+
+def test_cycle_time_survives_json_round_trip():
+    dbc = io.BytesIO(textwrap.dedent(u'''\
+    BO_ 1 testFrame1: 1 TEST_ECU
+     SG_ someSignal : 0|8@1+ (1,0) [0|255] "" CCL_TEST
+
+    BA_DEF_ BO_ "GenMsgCycleTime" INT 0 65535;
+    BA_ "GenMsgCycleTime" BO_ 1 100;
+    ''').encode('utf-8'))
+    matrix = canmatrix.formats.dbc.load(dbc)
+
+    json_file = io.BytesIO()
+    canmatrix.formats.dump(matrix, json_file, "json", additionalFrameAttributes="GenMsgCycleTime")
+    json_file.seek(0)
+    from_json = canmatrix.formats.load_flat(json_file, "json")
+
+    outdbc = io.BytesIO()
+    canmatrix.formats.dump(from_json, outdbc, "dbc")
+    outdbc.seek(0)
+    reloaded = canmatrix.formats.dbc.load(outdbc)
+
+    assert reloaded.frames[0].cycle_time == 100
+
+
+@pytest.mark.parametrize("bad_frame_line", [
+    "BO_ 257 NoTransmitter: 2",
+    "BO_ 274923520 IdTooLong: 2 ECU1",
+])
+def test_signals_of_an_unreadable_frame_are_not_added_to_the_previous_frame(bad_frame_line):
+    dbc = io.BytesIO(textwrap.dedent(u'''\
+    BO_ 256 Good: 2 ECU1
+     SG_ GoodSig : 0|8@1+ (1,0) [0|255] "" Vector__XXX
+
+    {}
+     SG_ OtherSig : 0|16@1+ (1,0) [0|65535] "" Vector__XXX
+    ''').format(bad_frame_line).encode('utf-8'))
+    matrix = canmatrix.formats.dbc.load(dbc)
+
+    assert [frame.name for frame in matrix.frames] == ["Good"]
+    assert [signal.name for signal in matrix.frames[0].signals] == ["GoodSig"]

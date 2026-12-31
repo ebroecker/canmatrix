@@ -6,6 +6,7 @@ import tempfile
 import pytest
 import canmatrix.formats
 
+from canmatrix.ArbitrationId import ArbitrationId
 from canmatrix.utils import arbitration_id_converter
 from canmatrix.Frame import Frame
 from canmatrix.Signal import Signal
@@ -162,6 +163,35 @@ def test_change_frame_id(tmpdir, run):
         content = fd.read()
         assert b"BO_ 666" in content
 
+def test_change_frame_id_of_missing_frame(tmpdir, run):
+    result = run("--changeFrameId", "5:666", create_dbc(), "tmp2.dbc")
+    assert any("frame with id 5 not found" in line for line in result.errlines)
+
+@pytest.mark.parametrize("change, expected", [
+    ("419361024:419361280", {"extended": (0x18FEF200, True), "extendedLow": (0x123, True), "standard": (0x123, False)}),
+    ("2566844672:2566844928", {"extended": (0x18FEF200, True), "extendedLow": (0x123, True), "standard": (0x123, False)}),
+    ("2147483939:419361280", {"extended": (0x18FEF100, True), "extendedLow": (0x18FEF200, True), "standard": (0x123, False)}),
+    ("419361024:666", {"extended": (666, True), "extendedLow": (0x123, True), "standard": (0x123, False)}),
+    ("291:419361280", {"extended": (0x18FEF100, True), "extendedLow": (0x123, True), "standard": (0x18FEF200, True)}),
+    ("291:666", {"extended": (0x18FEF100, True), "extendedLow": (0x123, True), "standard": (666, False)}),
+])
+def test_change_frame_id_of_extended_frame(tmpdir, run, change, expected):
+    matrix = CanMatrix()
+    for name, frame_id, extended in (
+        ("extended", 0x18FEF100, True), ("extendedLow", 0x123, True), ("standard", 0x123, False)
+    ):
+        matrix.add_frame(Frame(name, arbitration_id=ArbitrationId(frame_id, extended=extended), size=8))
+    input_file = str(tmpdir / "input.dbc")
+    output_file = str(tmpdir / "output.dbc")
+    canmatrix.formats.dumpp({"": matrix}, input_file)
+
+    result = run("--changeFrameId", change, input_file, output_file)
+
+    assert result.ret == 0
+    changed = canmatrix.formats.loadp_flat(output_file)
+    assert {f.name: (f.arbitration_id.id, f.arbitration_id.extended) for f in changed.frames} == expected
+
+
 def test_set_frame_fd(tmpdir, run):
     inputFile = create_dbc_with_special_char()
     deleted_result = run("--setFrameFd", "testFrame1", inputFile, "tmp2.dbc")
@@ -184,6 +214,14 @@ def test_recalc_dlc(tmpdir, run):
     with open("tmp2.dbc", "rb") as fd:
         content = fd.read()
         assert b"testFrame1: 2" in content
+
+def test_recalc_dlc_of_pdu_containers(tmpdir, run):
+    inputFile = str(here / "arxml" / "ARXMLContainerTest.arxml")
+    result = run("--recalcDLC", "force", inputFile, "tmp2.dbc")
+    assert result.ret == 0
+    frame = canmatrix.formats.loadp_flat("tmp2_New_CanCluster.dbc").frame_by_name("Trame4PDUS")
+    # 4 PDUs with 4 bytes of header each and 1 + 2 + 1 + 1 bytes of data
+    assert frame.size == 21
 
 def test_skip_long_dlc(tmpdir, run):
     inputFile = create_dbc_with_special_char()
@@ -285,6 +323,44 @@ def test_copy_ecus_tx(tmpdir, run):
         assert "testFrame2" not in content
         assert "testFrame3" in content
 
+def test_copy_ecus_direction_applies_to_one_ecu_only(tmpdir, run):
+    inputFile = create_dbc()
+    result = run("--ecus", "testBU:tx,recBU2", inputFile, "tmp2.dbc")
+    with open("tmp2.dbc", "r") as fd:
+        content = fd.read()
+        assert "testFrame3" in content
+        # recBU2 has no suffix, so its rx frame is copied as well
+        assert "testFrame2" in content
+
+@pytest.mark.parametrize("ecus", ["A:rx,B", "B,A:rx"])
+def test_copy_ecus_keeps_receivers_of_all_selected_ecus(tmp_path, run, ecus):
+    in_file = tmp_path / "in.dbc"
+    in_file.write_text('BU_: A B C\n'
+                       'BO_ 1 F1: 8 B\n SG_ s : 0|8@1+ (1,0) [0|255] "" A\n'
+                       'BO_ 2 F2: 8 C\n SG_ t : 0|8@1+ (1,0) [0|255] "" B\n')
+    out_file = tmp_path / "out.dbc"
+
+    run(str(in_file), str(out_file), "--ecus=" + ecus)
+
+    db = canmatrix.formats.loadp_flat(str(out_file))
+    assert sorted(ecu.name for ecu in db.ecus) == ["A", "B", "C"]
+    assert db.frame_by_name("F1").signal_by_name("s").receivers == ["A"]
+
+
+def test_merge_ecu_keeps_receivers_of_target(tmp_path, run):
+    in_file = tmp_path / "in.dbc"
+    in_file.write_text('BU_: A B\nBO_ 1 F1: 8 B\n SG_ s : 0|8@1+ (1,0) [0|255] "" A\n')
+    other_file = tmp_path / "other.dbc"
+    other_file.write_text('BU_: C\nBO_ 2 F2: 8 C\n SG_ t : 0|8@1+ (1,0) [0|255] "" Vector__XXX\n')
+    out_file = tmp_path / "out.dbc"
+
+    run(str(in_file), str(out_file), "--merge=" + str(other_file) + ":ecu=C")
+
+    db = canmatrix.formats.loadp_flat(str(out_file))
+    assert sorted(ecu.name for ecu in db.ecus) == ["A", "B", "C"]
+    assert db.frame_by_name("F1").signal_by_name("s").receivers == ["A"]
+
+
 def test_copy_frames(tmpdir, run):
     inputFile = create_dbc()
     result = run("--frames", "testFrame3", inputFile, "tmp2.dbc")
@@ -292,6 +368,17 @@ def test_copy_frames(tmpdir, run):
         content = fd.read()
         assert b"testFrame2" not in content
         assert b"testFrame3" in content
+
+@pytest.mark.parametrize("option", ["--frames=F1,unknown", "--merge=other.dbc:frame=unknown"])
+def test_unknown_frame_name_is_reported(testdir, run, option):
+    testdir.tmpdir.join("in.dbc").write('BU_: A\nBO_ 1 F1: 8 A\n')
+    testdir.tmpdir.join("other.dbc").write('BU_: A\nBO_ 2 F2: 8 A\n')
+
+    result = run(option, "in.dbc", "out.dbc")
+
+    assert result.ret == 0
+    result.stderr.fnmatch_lines(["*frame unknown not found*"])
+    assert [frame.name for frame in canmatrix.formats.loadp_flat("out.dbc")] == ["F1"]
 
 def test_delete_frame_attributes(tmpdir, run):
     inputFile = create_dbc()
@@ -307,6 +394,44 @@ def test_delete_zero_signals(tmpdir, run):
         content = fd.read()
         assert 'zeroSignal' not in content
 
+def test_delete_adjacent_zero_signals(testdir, run):
+    frame = Frame("testFrame", arbitration_id=arbitration_id_converter(0x123), size=8)
+    for name, size in [("firstSignal", 8), ("zeroA", 0), ("zeroB", 0), ("zeroC", 0), ("lastSignal", 8)]:
+        frame.add_signal(Signal(name, start_bit=8, size=size))
+    db = CanMatrix()
+    db.add_frame(frame)
+    canmatrix.formats.dumpp({"": db}, "in.dbc")
+
+    result = run("--deleteZeroSignals", "in.dbc", "out.dbc")
+
+    assert result.ret == 0
+    frame = canmatrix.formats.loadp_flat("out.dbc").frame_by_name("testFrame")
+    assert [signal.name for signal in frame.signals] == ["firstSignal", "lastSignal"]
+
+@pytest.mark.parametrize("option, removed", [
+    (["--deleteSignal", "lastSignal"], "lastSignal"),
+    (["--cutLongFrames", "1"], "lastSignal"),
+    (["--deleteZeroSignals"], "zeroSignal"),
+])
+def test_removed_signal_is_removed_from_signal_group(testdir, run, option, removed):
+    names = ["firstSignal", "zeroSignal", "lastSignal"]
+    frame = Frame("testFrame", arbitration_id=arbitration_id_converter(0x123), size=8)
+    frame.add_signal(Signal("firstSignal", start_bit=0, size=8))
+    frame.add_signal(Signal("zeroSignal", start_bit=8, size=0))
+    frame.add_signal(Signal("lastSignal", start_bit=8, size=8))
+    frame.add_signal_group("testGroup", 1, names)
+    db = CanMatrix()
+    db.add_frame(frame)
+    canmatrix.formats.dumpp({"": db}, "in.dbc")
+
+    result = run(*(option + ["in.dbc", "out.dbc"]))
+
+    assert result.ret == 0
+    frame = canmatrix.formats.loadp_flat("out.dbc").frame_by_name("testFrame")
+    names.remove(removed)
+    assert [signal.name for signal in frame.signals] == names
+    assert [signal.name for signal in frame.signal_group_by_name("testGroup")] == names
+
 def test_delete_signal_attributes(tmpdir, run):
     inputFile = create_dbc()
     result = run("--deleteSignalAttributes", "mySignalAttribute", inputFile, "tmp2.dbc")
@@ -318,8 +443,6 @@ def test_merge(tmpdir, run):
     inputFile1 = create_dbc_with_special_char()
     inputFile2 = create_dbc()
 
-    if inputFile1[1] == ":":
-        inputFile1 = inputFile1[2:]
     result = run("--merge", inputFile1, inputFile2, "tmp2.dbc")
     with open("tmp2.dbc", "rb") as fd:
         content = fd.read()
@@ -340,6 +463,17 @@ def test_merge(tmpdir, run):
         assert b"BO_ 291" in content
         assert b"BO_ 292" in content
         assert b"BO_ 293" in content
+
+
+def test_merge_frame_into_named_matrix(tmpdir, run):
+    # the arxml matrix is keyed by its cluster name, the merged dbc by ""
+    inputFile = str(here / "arxml" / "ARXML_min_max.arxml")
+    mergeFile = str(here / "dbc" / "test.dbc")
+    result = run("--merge", mergeFile + ":frame=testFrame1", inputFile, "tmp5.dbc")
+    assert result.ret == 0
+    with open("tmp5_New_CanCluster.dbc", "rb") as fd:
+        content = fd.read()
+        assert b"testFrame1" in content
 
 
 @pytest.mark.parametrize(
@@ -370,3 +504,72 @@ def test_cli_no_duplicatie_options(
             warn.message
         ):
             pytest.fail(str(warn.message))
+
+
+@pytest.fixture
+def byte_base_dbc(tmp_path):
+    source = tmp_path / "byte_base.dbc"
+    source.write_text(
+        'VERSION ""\n\nBU_: ECU\n\n'
+        'BO_ 100 Frame: 8 ECU\n'
+        ' SG_ LaterByte : 16|8@1+ (1,0) [0|255] "" ECU\n'
+    )
+    return source
+
+
+def spreadsheet_signal_byte(path, file_format):
+    if file_format == "xlsx":
+        import openpyxl
+
+        workbook = openpyxl.load_workbook(str(path), read_only=True)
+        try:
+            rows = list(workbook.active.iter_rows(values_only=True))
+        finally:
+            workbook.close()
+    else:
+        import xlrd
+
+        workbook = xlrd.open_workbook(str(path))
+        sheet = workbook.sheet_by_index(0)
+        rows = [sheet.row_values(i) for i in range(sheet.nrows)]
+        workbook.release_resources()
+    return rows[1][rows[0].index("Signal Byte No.")]
+
+
+@pytest.mark.parametrize("file_format", ["xls", "xlsx"])
+def test_cli_zero_byte_base_round_trip(tmp_path, run, byte_base_dbc, file_format):
+    spreadsheet = tmp_path / ("zero." + file_format)
+    restored = tmp_path / "restored.dbc"
+    result = run("--xlsExportByteBase", "0", str(byte_base_dbc), str(spreadsheet))
+    assert result.ret == 0
+    assert spreadsheet_signal_byte(spreadsheet, file_format) == 2
+
+    result = run("--xlsImportByteBase", "0", str(spreadsheet), str(restored))
+    assert result.ret == 0
+    reloaded = canmatrix.formats.loadp(str(restored))[""]
+    assert reloaded.frames[0].signals[0].start_bit == 16
+
+
+@pytest.mark.parametrize("file_format", ["xls", "xlsx"])
+def test_cli_independent_byte_bases(tmp_path, run, byte_base_dbc, file_format):
+    one_based = tmp_path / ("one." + file_format)
+    zero_based = tmp_path / ("zero." + file_format)
+    assert run(str(byte_base_dbc), str(one_based)).ret == 0
+    assert spreadsheet_signal_byte(one_based, file_format) == 3
+
+    result = run(
+        "--xlsImportByteBase", "1", "--xlsExportByteBase", "0",
+        str(one_based), str(zero_based),
+    )
+    assert result.ret == 0
+    assert spreadsheet_signal_byte(zero_based, file_format) == 2
+
+
+@pytest.mark.parametrize("option", ["--xlsImportByteBase", "--xlsExportByteBase"])
+@pytest.mark.parametrize("value", ["-1", "2"])
+def test_cli_invalid_byte_base(tmp_path, run, byte_base_dbc, option, value):
+    output = tmp_path / "invalid.xlsx"
+    result = run(option, value, str(byte_base_dbc), str(output))
+    assert result.ret != 0
+    assert "Invalid value" in result.stderr.str()
+    assert not output.exists()

@@ -207,7 +207,9 @@ def create_frame_triggering(parent, frame, prefix=""):
     
     # Identifier
     identifier = create_sub_element_fx(frame_triggering, "IDENTIFIER")
-    create_sub_element_fx(identifier, "IDENTIFIER-VALUE", str(frame.arbitration_id.id))
+    identifier_value = create_sub_element_fx(identifier, "IDENTIFIER-VALUE", str(frame.arbitration_id.id))
+    if frame.arbitration_id.extended:
+        identifier_value.set("EXTENDED-ADDRESSING", "true")
     
     # Frame reference
     frame_ref = create_sub_element_fx(frame_triggering, "FRAME-REF")
@@ -223,7 +225,7 @@ def create_frame_triggering(parent, frame, prefix=""):
 def create_pdu_triggering(parent, pdu, gen_msg_type_def, msg_nr_of_repetition_def, msg_delay_time_def, msg_cycle_time_def, prefix=""):
     """Helper function to create a PDU triggering element with timings."""
     pdu_triggering = create_sub_element_fx(parent, "PDU-TRIGGERING")
-    pdu_triggering.set("ID", f"{prefix}PDU_{pdu.name}")
+    pdu_triggering.set("ID", f"{prefix}PT_{pdu.name}")
     
     # Timings
     pdu_timings = create_sub_element_fx(pdu_triggering, "TIMINGS")
@@ -266,10 +268,10 @@ def create_output_port(parent, frame, ecu_name, prefix=""):
     # PDU references
     included_pdus = create_sub_element_fx(output_port, "INCLUDED-PDUS")
     included_pdu = create_sub_element_fx(included_pdus, "INCLUDED-PDU")
-    included_pdu.set('ID', f'{prefix.lower()}output_included_pdu_{frame.name}')
+    included_pdu.set('ID', f'{prefix.lower()}output_included_pdu_{ecu_name}_{frame.name}')
     
     pdu_triggering_ref = create_sub_element_fx(included_pdu, "PDU-TRIGGERING-REF")
-    pdu_triggering_ref.set("ID-REF", f"{prefix}PDU_{frame.name}")
+    pdu_triggering_ref.set("ID-REF", f"{prefix}PT_{frame.name}")
     
     return output_port
 
@@ -394,11 +396,11 @@ class Fe:
                     result_list = [self._id_cache[a] for a in start_points]
                 elif token == "<<":
                     id_list = [a.attrib["ID"] for a in result_list]
-                    result_list = [b for a in id_list for b in self._id_rev_cache[a]]
+                    result_list = [b for a in id_list for b in self._id_rev_cache.get(a, [])]
                     result_list = [a for a in result_list if self.get_referencable_parent(a) is not None and self.get_referencable_parent(a).tag.endswith(value)]
                 elif token == "<<!":
                     id_list = [a.attrib["ID"] for a in result_list]
-                    result_list = [b for a in id_list for b in self._id_rev_cache[a]]
+                    result_list = [b for a in id_list for b in self._id_rev_cache.get(a, [])]
                 elif token == ">>":
                     start_points = [c.attrib["ID-REF"] for a in result_list for c in a.findall(".//" + self.ns + value)]
                     result_list = [self._id_cache[a] for a in start_points]
@@ -418,9 +420,47 @@ class Fe:
         return sorted(result_list, key=lambda element: element.sourceline)
 
 
+def get_physical_limit(fe, compu_method, tag):
+    # type: (Fe, _Element, str) -> typing.Optional[decimal.Decimal]
+    limits = fe.selector(compu_method, "!PHYS-CONSTRS/!" + tag)
+    try:
+        return decimal.Decimal(limits[0].text)
+    except (IndexError, TypeError, decimal.InvalidOperation):
+        # no limit, or an infinite one without a value
+        return None
+
+
+def get_cycle_time(fe, channel, pdu):
+    # type: (Fe, _Element, _Element) -> int
+    for triggering in fe.selector(pdu, "<<!PDU-REF/.."):
+        if triggering.tag == fe.ns + "PDU-TRIGGERING" and fe.find_parent(triggering, "CHANNEL") is channel:
+            for value in fe.selector(triggering, "/TIMINGS/CYCLIC-TIMING/REPEATING-TIME-RANGE/VALUE"):
+                if value.text.startswith("PT") and value.text.endswith("S"):
+                    return int(decimal.Decimal(value.text[2:-1]) * 1000)
+    return 0
+
+
+def create_ecu(fe, element):
+    # type: (Fe, _Element) -> Ecu
+    ecu = Ecu(fe.sn(element).strip())
+    ecu.add_comment(fe.get_desc_or_longname(element))
+    return ecu
+
+
+def get_ecus_of_functions(fe, signal):
+    # type: (Fe, _Element) -> typing.List[_Element]
+    """Get the ECUs with a function that has the signal as input."""
+    ports = [a for a in fe.selector(signal, "<<!SIGNAL-REF/..") if a.tag == fe.ns + "INPUT-PORT"]
+    functions = [fe.find_parent(a, "FUNCTION") for a in ports]
+    return [fe.get_referencable_parent(a) for function in functions if function is not None
+            for a in fe.selector(function, "<<ECU")]
+
+
 def get_signals_for_pdu(fe, pdu, overall_startbit = 0):
     signals = []
     ecus = []
+    for multiplexer in fe.selector(pdu, "/MULTIPLEXER"):
+        signals, ecus = get_signals_for_multiplexer(fe, multiplexer, overall_startbit)
     for signal_instance in fe.selector(pdu, "//SIGNAL-INSTANCE"):
         byte_order_element = fe.selector(signal_instance, "/IS-HIGH-LOW-BYTE-ORDER")
         if byte_order_element[0].text == "false":
@@ -434,24 +474,30 @@ def get_signals_for_pdu(fe, pdu, overall_startbit = 0):
         receiver_ecus = []
         for ecu_instance_ref in ecu_instance_refs:
             if len(fe.selector(ecu_instance_ref, "^INPUT-PORT")) > 0:
-                ecu_name = fe.sn(fe.get_referencable_parent(ecu_instance_ref))
-                receiver_ecus.append(ecu_name)
-                ecus.append(Ecu(name=ecu_name.strip()))
+                ecus.append(create_ecu(fe, fe.get_referencable_parent(ecu_instance_ref)))
+                receiver_ecus.append(ecus[-1].name)
+        for ecu_element in get_ecus_of_functions(fe, signal):
+            ecus.append(create_ecu(fe, ecu_element))
+            receiver_ecus.append(ecus[-1].name)
 
         signal_name = fe.sn(signal)
         coding = fe.selector(signal, ">CODING-REF")[0]
         is_signed = False
+        is_float = False
         try:
             basedatatype = fe.selector(coding, "/!CODED-TYPE")[0].attrib[fe.ans + "BASE-DATA-TYPE"]
             if "UINT" in basedatatype:
                 is_signed = False
             elif "INT" in basedatatype:
                 is_signed = True
+            elif "FLOAT" in basedatatype:
+                is_signed = True
+                is_float = True
         except:
             pass
         bit_length = int(fe.selector(coding, "/!BIT-LENGTH")[0].text)
         compu_methods = fe.selector(coding, "/!COMPU-METHOD")
-        sig = Signal(name=signal_name, is_signed=is_signed)
+        sig = Signal(name=signal_name, size=bit_length, is_signed=is_signed, is_float=is_float)
         for compu_method in compu_methods:
             category = fe.selector(compu_method, "/!CATEGORY")
             if len(category) > 0 and category[0].text == "LINEAR":
@@ -462,15 +508,12 @@ def get_signals_for_pdu(fe, pdu, overall_startbit = 0):
                 [offset, factor] = [a / teiler for a in [offset, factor]]
                 sig.offset = offset
                 sig.factor = factor
-                try:
-                    sig.min = decimal.Decimal(fe.selector(compu_method, "!PHYS-CONSTRS!LOWER-LIMIT")[0].text)
-                    sig.max = decimal.Decimal(fe.selector(compu_method, "!PHYS-CONSTRS!UPPER-LIMIT")[0].text)
-                except:
-                    pass
+                sig.set_min(get_physical_limit(fe, compu_method, "LOWER-LIMIT"))
+                sig.set_max(get_physical_limit(fe, compu_method, "UPPER-LIMIT"))
                 unit = fe.selector(compu_method, ">!UNIT-REF")
                 if len(unit) > 0:
                     try:
-                        sig.unit = fe.selector(unit[0], "!DISPLAY-NAME")[0].text
+                        sig.unit = fe.selector(unit[0], "!DISPLAY-NAME")[0].text or ""
                     except:
                         pass
             elif len(category) > 0 and category[0].text == "TEXTTABLE":
@@ -486,12 +529,52 @@ def get_signals_for_pdu(fe, pdu, overall_startbit = 0):
             sig.set_startbit(start_bit, bitNumbering=1)
         else:
             sig.start_bit = start_bit
-        sig.size = bit_length
         sig.receivers = list(set(receiver_ecus))
+        for default_value in fe.selector(signal, "/DEFAULT-VALUE"):
+            try:
+                sig.initial_value = sig.raw2phys(decimal.Decimal(default_value.text))
+            except (TypeError, decimal.InvalidOperation):
+                logger.warning("signal %s: default value %s is not a number", signal_name, default_value.text)
 
         sig.add_comment(fe.get_desc_or_longname(signal))
         signals.append(sig)
     return signals, ecus
+
+
+def get_signals_for_multiplexer(fe, multiplexer, overall_startbit):
+    switch = fe.selector(multiplexer, "/SWITCH")[0]
+    mux_signal = Signal(
+        name=fe.sn(switch),
+        size=int(fe.selector(switch, "!BIT-LENGTH")[0].text),
+        is_little_endian=fe.selector(switch, "/IS-HIGH-LOW-BYTE-ORDER")[0].text == "false",
+        is_signed=False,
+        multiplex="Multiplexor")
+    switch_position = int(fe.selector(switch, "/BIT-POSITION")[0].text, 0)
+    mux_signal.set_startbit(switch_position + overall_startbit, bitNumbering=1)
+    signals = [mux_signal]
+    ecus = []
+
+    for part in fe.selector(multiplexer, "/DYNAMIC-PART") + fe.selector(multiplexer, "//STATIC-PART"):
+        part_startbit = overall_startbit + get_multiplexer_part_offset(fe, part)
+        for pdu_instance in fe.selector(part, "//SWITCHED-PDU-INSTANCE") + fe.selector(part, "/STATIC-PDU-INSTANCE"):
+            pdu_signals, pdu_ecus = get_signals_for_pdu(
+                fe, fe.selector(pdu_instance, ">PDU-REF")[0], part_startbit)
+            for switch_code in fe.selector(pdu_instance, "/SWITCH-CODE"):
+                for signal in pdu_signals:
+                    signal.multiplex = signal.multiplex_setter(int(switch_code.text, 0))
+            signals += pdu_signals
+            ecus += pdu_ecus
+    return signals, ecus
+
+
+def get_multiplexer_part_offset(fe, part):
+    # type: (Fe, _Element) -> int
+    """Signals of a part are placed in the whole PDU, or in the segment if one would start before it."""
+    segments = [int(a.text, 0) for a in fe.selector(part, "//SEGMENT-POSITION/BIT-POSITION")]
+    positions = [int(a.text, 0) for a in fe.selector(part, ">>PDU-REF//SIGNAL-INSTANCE/BIT-POSITION")]
+    if segments and positions and min(positions) // 8 < min(segments) // 8:
+        return min(segments)
+    return 0
 
 
 def load(f, **_options):
@@ -516,6 +599,9 @@ def load(f, **_options):
                 ports = fe.selector(ft, "<<ECU/..")
                 output_ports = [a for a in ports if a.tag == fe.ns + "OUTPUT-PORT"]
                 sending_ecus = [fe.get_referencable_parent(a) for a in output_ports]
+                # these ECUs receive all signals of the frame
+                receiving_ecus = [fe.get_referencable_parent(a) for a in ports if a.tag == fe.ns + "INPUT-PORT"
+                                  and len(fe.selector(a, "/COMPLETE-FRAME")) > 0]
                 arbitration_id_element = fe.selector(ft, "//IDENTIFIER-VALUE")[0]
                 arbitration_id = int(arbitration_id_element.text)
                 extended = arbitration_id_element.attrib.get("EXTENDED-ADDRESSING", 'false') == 'true'
@@ -551,21 +637,16 @@ def load(f, **_options):
 
                 #                fe.selector(pdu, "<<!PDU-TRIGGERING")
                 frame.size = frame_size
-                if len(output_ports) > 0:
-                    pdu_triggerings = fe.selector(output_ports[0], ">>PDU-TRIGGERING-REF")
-                    if len(pdu_triggerings) > 0:
-                        cyclic_timing_element = fe.selector(pdu_triggerings[0],
-                                                    "/TIMINGS/CYCLIC-TIMING/REPEATING-TIME-RANGE/VALUE")
-                        if len(cyclic_timing_element) > 0:
-                            time_value_string = cyclic_timing_element[0].text
-                            if time_value_string.startswith("PT") and time_value_string.endswith("S"):
-                                frame.cycle_time = decimal.Decimal(time_value_string[2:-1])*1000
+                frame.cycle_time = get_cycle_time(fe, channel, pdu)
                 frame.transmitters = [fe.sn(a) for a in sending_ecus]
                 for ecu_element in sending_ecus:
-                    ecu_name = fe.sn(ecu_element)
-                    cm_ecu = Ecu(ecu_name)
-                    cm_ecu.add_comment(fe.get_desc_or_longname(ecu_element))
-                    db.add_ecu(cm_ecu)
+                    db.add_ecu(create_ecu(fe, ecu_element))
+                for ecu_element in receiving_ecus:
+                    ecu = create_ecu(fe, ecu_element)
+                    db.add_ecu(ecu)
+                    for signal in frame.signals:
+                        signal.add_receiver(ecu.name)
+                frame.update_receiver()
                 frame.arbitration_id = ArbitrationId(extended=extended, id=arbitration_id)
 
                 frame.add_comment(fe.get_desc_or_longname(pdu))
@@ -579,6 +660,9 @@ def load(f, **_options):
 
 def dump(db, f, **options):
     # type: (canmatrix.CanMatrix, typing.IO, **typing.Any) -> None
+    from canmatrix.formats import _validate_multiplex_export
+    _validate_multiplex_export(db, "fibex", options)
+
     ns_map = {"fx": fx, "ho": ho, "te": te, "can": can, "xsi": xsi}
     can_channel = 'CANCHANNEL01'
     db_name= db.attribute("DBName")
@@ -632,7 +716,8 @@ def dump(db, f, **options):
     cluster = lxml.etree.SubElement(clusters, ns_fx + "CLUSTER")
     cluster.set('ID', 'canCluster1')
     # add the file name as a suffix in the cluster name
-    cluster_name = f"cluster_{os.path.basename(f.name).split('.')[0]}"
+    file_name = getattr(f, "name", None)  # no name or a number for in-memory and temporary files
+    cluster_name = f"cluster_{os.path.basename(file_name).split('.')[0]}" if isinstance(file_name, str) else "cluster"
     # If DBName attribute is present, use it instead of the file based name
     if db_name :
         cluster_name = can_channel
@@ -726,16 +811,17 @@ def dump(db, f, **options):
         inputs = create_sub_element_fx(connector, "INPUTS")
         for frame in db.frames:
             if bu.name in frame.receivers:
+                prefix = "S" if (frame.attribute("SC_Message") or "").lower() == "yes" else ""
                 input_port = create_sub_element_fx(inputs, "INPUT-PORT")
                 input_port.set('ID', 'Input_Port_' + bu.name +'_'+ frame.name)
                 frame_triggering_ref = create_sub_element_fx(input_port, "FRAME-TRIGGERING-REF")
-                frame_triggering_ref.set("ID-REF", "FT_" + frame.name)
+                frame_triggering_ref.set("ID-REF", f"{prefix}FT_{frame.name}")
                 # Reference to PDUs
                 included_pdus = create_sub_element_fx(input_port, "INCLUDED-PDUS")
                 included_pdu = create_sub_element_fx(included_pdus, "INCLUDED-PDU")
-                included_pdu.set('ID', 'input_included_pdu_' + frame.name)
+                included_pdu.set('ID', f'input_included_pdu_{bu.name}_{frame.name}')
                 pdu_triggering_ref = create_sub_element_fx(included_pdu, "PDU-TRIGGERING-REF")
-                pdu_triggering_ref.set("ID-REF", "PDU_" + frame.name)
+                pdu_triggering_ref.set("ID-REF", f"{prefix}PT_{frame.name}")
                 
         outputs = create_sub_element_fx(connector, "OUTPUTS")
         for frame in db.frames:
@@ -801,7 +887,7 @@ def dump(db, f, **options):
             mux_switch = create_sub_element_fx(mux, "SWITCH")
             mux_switch.set("ID", "PDU_" + frame.name + "_SWITCH")
             create_sub_element_ho(mux_switch, "SHORT-NAME", signals_switch[0].name)
-            create_sub_element_fx(mux_switch, "BIT-POSITION", str(signals_switch[0].start_bit))
+            create_sub_element_fx(mux_switch, "BIT-POSITION", str(signals_switch[0].get_startbit(bit_numbering=1)))
             create_sub_element_fx(mux_switch, "IS-HIGH-LOW-BYTE-ORDER",
                                   "false" if signals_switch[0].is_little_endian else "true")
             create_sub_element_ho(mux_switch, "BIT-LENGTH", str(signals_switch[0].size))
@@ -928,7 +1014,7 @@ def dump(db, f, **options):
                 signal_id = create_signal_id(frame, signal)
                 if bu.name in signal.receivers:
                     input_port = create_sub_element_fx(input_ports, "INPUT-PORT")
-                    input_port.set("ID", "INP_" + signal_id)
+                    input_port.set("ID", f"INP_{bu.name}_{signal_id}")
                     desc = lxml.etree.SubElement(input_port, ns_ho + "DESC")
                     desc.text = signal.comment
                     create_signal_ref(input_port, signal_id)
@@ -939,10 +1025,10 @@ def dump(db, f, **options):
                 for signal in frame.signals:
                     signal_id = create_signal_id(frame, signal)
                     output_port = create_sub_element_fx(output_ports, "OUTPUT-PORT")
-                    output_port.set("ID", "OUTP_" + signal_id)
+                    output_port.set("ID", f"OUTP_{bu.name}_{signal_id}")
                     desc = lxml.etree.SubElement(output_port, ns_ho + "DESC")
                     desc.text = "signalcomment"
-                    create_signal_ref(output_port, frame.name + "_" + signal_id)
+                    create_signal_ref(output_port, signal_id)
 
     #
     # SIGNALS
@@ -1002,15 +1088,17 @@ def dump(db, f, **options):
             create_sub_element_ho(compu_method, "CATEGORY", "LINEAR")
             unit_ref = create_sub_element_ho(compu_method, "UNIT-REF")
             unit_ref.set("ID-REF", "UNIT_" + signal_id)
+            phys_constrs = create_sub_element_ho(compu_method, "PHYS-CONSTRS")
+            scale_constr = create_sub_element_ho(phys_constrs, "SCALE-CONSTR")
+            lower_limit = create_sub_element_ho(scale_constr, "LOWER-LIMIT", str(signal.min))  # Min
+            lower_limit.set("INTERVAL-TYPE", "CLOSED")
+            upper_limit = create_sub_element_ho(scale_constr, "UPPER-LIMIT", str(signal.max))  # Max
+            upper_limit.set("INTERVAL-TYPE", "CLOSED")
             compu_internal_to_phys = create_sub_element_ho(
                 compu_method, "COMPU-INTERNAL-TO-PHYS")
             compu_scales = create_sub_element_ho(
                 compu_internal_to_phys, "COMPU-SCALES")
             compu_scale = create_sub_element_ho(compu_scales, "COMPU-SCALE")
-            lower_limit = create_sub_element_ho(compu_scale, "LOWER-LIMIT", str(signal.min))  # Min
-            lower_limit.set("INTERVAL-TYPE", "CLOSED")
-            upper_limit = create_sub_element_ho(compu_scale, "UPPER-LIMIT", str(signal.max))  # Max
-            upper_limit.set("INTERVAL-TYPE", "CLOSED")
 
             compu_rational_coeffs = create_sub_element_ho(
                 compu_scale, "COMPU-RATIONAL-COEFFS")

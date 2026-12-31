@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 
+import decimal
 import io
 import json
 import pytest
@@ -151,9 +152,9 @@ def test_import_native():
         ]
     }"""
     matrix = canmatrix.formats.loads_flat(json_input, "json", jsonExportAll=True)
-    assert matrix.frames[0].signals[0].min == -4.2
+    assert matrix.frames[0].signals[0].min == decimal.Decimal("-4.2")
     assert matrix.frames[0].signals[0].max == 42
-    assert matrix.frames[0].signals[0].factor == 0.123
+    assert matrix.frames[0].signals[0].factor == decimal.Decimal("0.123")
     assert matrix.frames[0].signals[0].offset == 1
 
 
@@ -213,6 +214,21 @@ def test_export_native():
     assert (data['messages'][0]['signals'][0]['offset'] == 1)
 
 
+def test_export_canard():
+    matrix = CanMatrix()
+    frame = Frame(name="test_frame", size=6, arbitration_id=ArbitrationId(0x10))
+    frame.add_signal(Signal("Speed", start_bit=8, size=16, factor="0.123", offset="-1"))
+    matrix.add_frame(frame)
+    outfile = io.BytesIO()
+    canmatrix.formats.dump(matrix, outfile, "json", jsonExportCanard=True)
+
+    assert json.loads(outfile.getvalue().decode("utf-8")) == {"messages": [{
+        "name": "test_frame",
+        "id": "0x10",
+        "signals": {"8": {"name": "Speed", "bit_length": 16, "factor": 0.123, "offset": -1}},
+    }]}
+
+
 def test_export_all_native():
     matrix = CanMatrix()
     frame = Frame(name="test_frame", size=6, arbitration_id=10)
@@ -240,3 +256,42 @@ def test_export_extended():
     canmatrix.formats.dump(matrix, out_file, "json")
 #    data = json.loads(out_file.getvalue().decode("utf-8"))
     matrix = canmatrix.formats.loads_flat(out_file.getvalue().decode("utf-8"), "json", jsonExportAll=True)
+
+
+def test_import_null_frame_comment_and_export_dbc():
+    json_input = """{
+        "messages": [
+            {
+                "comment": null,
+                "id": 10,
+                "length": 1,
+                "name": "test_frame",
+                "signals": [
+                    {
+                        "bit_length": 8,
+                        "comment": null,
+                        "name": "someSigName",
+                        "start_bit": 0
+                    }
+                ]
+            }
+        ]
+    }"""
+    matrix = canmatrix.formats.loads_flat(json_input, "json")
+    out_file = io.BytesIO()
+    canmatrix.formats.dump(matrix, out_file, "dbc")
+    assert b"CM_ BO_" not in out_file.getvalue()
+
+
+@pytest.mark.parametrize("export_format", ["json", "yaml"])
+@pytest.mark.parametrize("size", [2, 64])
+def test_default_export_keeps_frame_length(export_format, size):
+    matrix = canmatrix.CanMatrix()
+    matrix.add_frame(Frame(name="test_frame", size=size, arbitration_id=10, is_fd=size > 8))
+
+    exported = io.BytesIO()
+    canmatrix.formats.dump(matrix, exported, export_format)
+    reloaded = canmatrix.formats.loads_flat(exported.getvalue(), export_format)
+
+    assert reloaded.frames[0].size == size
+

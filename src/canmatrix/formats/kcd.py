@@ -47,10 +47,20 @@ clusterImporter = 1
 _Element = lxml.etree._Element
 
 
-def create_signal(signal, node_list, type_enums):
-    # type: (canmatrix.Signal, typing.Mapping[str, int], typing.Mapping[str, typing.Sequence[str]]) -> _Element
+def _format_number(number, *, bound=False):
+    # Keep the existing compact spelling whenever it represents the value exactly.
+    factory = decimal.Decimal if isinstance(number, (int, decimal.Decimal)) else float
+    number = factory(number)
+    compact = format(number, ".16g") if bound else "%g" % number
+    if factory(compact) == number:
+        return compact
+    return str(number)
+
+
+def create_signal(signal, node_list, type_enums, tag='Signal'):
+    # type: (canmatrix.Signal, typing.Mapping[str, int], typing.Mapping[str, typing.Sequence[str]], str) -> _Element
     xml_signal = lxml.etree.Element(
-        'Signal',
+        tag,
         name=signal.name,
         offset=str(signal.get_startbit()))
     if signal.size > 1:
@@ -77,7 +87,7 @@ def create_signal(signal, node_list, type_enums):
 
     consumer = lxml.etree.Element('Consumer')
     for receiver in signal.receivers:
-        if receiver in node_list and len(receiver) > 1:
+        if receiver in node_list:
             node_ref = lxml.etree.Element('NodeRef', id=str(node_list[receiver]))
             consumer.append(node_ref)
         if len(consumer) > 0:  # if consumer has children
@@ -91,14 +101,19 @@ def create_signal(signal, node_list, type_enums):
     elif signal.is_signed:
         value.set('type', "signed")
 
-    if float(signal.factor) != 1:
-        value.set('slope', str("%g" % signal.factor))
-    if float(signal.offset) != 0:
-        value.set('intercept', str("%g" % signal.offset))
-    if float(signal.min) != 0:
-        value.set('min', str("{:.16g}".format(signal.min)))
-    if float(signal.max) != 1 and float(signal.max) != 0:
-        value.set('max', str("{:.16g}".format(signal.max)))
+    if signal.factor != 1:
+        value.set('slope', _format_number(signal.factor))
+    if signal.offset != 0:
+        value.set('intercept', _format_number(signal.offset))
+    # The reader computes a missing bound from the raw range, so only leave
+    # out the KCD defaults (min 0, max 1) when that gives the same value.
+    if float(signal.min) != 0 or float(signal.calc_min()) != 0:
+        value.set('min', _format_number(signal.min, bound=True))
+    # Keep omitting an unspecified [0, 0] range, but preserve an explicit
+    # upper bound of zero when the range starts below zero.
+    if ((float(signal.max) != 0 or float(signal.min) < 0)
+            and (float(signal.max) != 1 or float(signal.calc_max()) != 1)):
+        value.set('max', _format_number(signal.max, bound=True))
     if len(signal.unit) > 0:
         value.set('unit', signal.unit)
 
@@ -110,7 +125,7 @@ def create_signal(signal, node_list, type_enums):
         for table_value, table_name in sorted(signal.values.items(), key=lambda x: int(x[0])):
             label = lxml.etree.Element(
                 'Label',
-                name=table_name.replace('"', ''),
+                name=table_name,
                 value=str(table_value))
             label_set.append(label)
         xml_signal.append(label_set)
@@ -120,6 +135,9 @@ def create_signal(signal, node_list, type_enums):
 
 def dump(dbs, f, **_options):
     # type: (typing.Mapping[str, canmatrix.CanMatrix], typing.IO, **typing.Any) -> None
+    from canmatrix.formats import _validate_multiplex_export
+    _validate_multiplex_export(dbs, "kcd", _options)
+
     signal_type_enums = {}
     cluster = canmatrix.cancluster.CanCluster(dbs)
     for name in cluster:  # type: str
@@ -164,11 +182,14 @@ def dump(dbs, f, **_options):
             bus = lxml.etree.Element('Bus')
 
         if not name:
-            (path, ext) = os.path.splitext(f.name)
-            name = path
+            # in-memory files have no name, temporary files have a number as name
+            file_name = getattr(f, "name", None)
+            if isinstance(file_name, (str, bytes)):
+                # dumpp() makes the name a part of file names, so leave the folder out
+                name = os.path.splitext(os.path.basename(os.fsdecode(file_name)))[0]
 
-        if name:
-            bus.set("name", name)
+        # the attribute is required
+        bus.set("name", name or "Bus")
 
         for frame in db.frames:
             message = lxml.etree.Element(
@@ -179,6 +200,8 @@ def dump(dbs, f, **_options):
 
             if frame.arbitration_id.extended == 1:
                 message.set("format", "extended")
+            if frame.is_fd:
+                message.set("fd", "true")
             if frame.effective_cycle_time != 0:
                 message.set("triggered", "true")
                 message.set("interval", "%d" % int(frame.effective_cycle_time))
@@ -191,7 +214,7 @@ def dump(dbs, f, **_options):
             producer = lxml.etree.Element('Producer')
 
             for transmitter in frame.transmitters:
-                if transmitter in node_list and len(transmitter) > 1:
+                if transmitter in node_list:
                     node_ref = lxml.etree.Element(
                         'NodeRef',
                         id=str(node_list[transmitter]))
@@ -200,32 +223,15 @@ def dump(dbs, f, **_options):
                 message.append(producer)
 
             # check Multiplexor if present:
-            value = None
-            label_set = None
             multiplexor_elem = None
             for signal in frame.signals:
                 if signal.multiplex is not None and signal.multiplex == 'Multiplexor':
-                    multiplexor_elem = lxml.etree.Element(
-                        'Multiplex',
-                        name=signal.name,
-                        offset=str(signal.get_startbit()),
-                        length=str(int(signal.size)))
-                    value = lxml.etree.Element('Value')
-                    if float(signal.min) != 0:
-                        value.set('min', "%g" % signal.min)  # type: ignore
-                    if float(signal.max) != 1:
-                        value.set('max', "%g" % signal.max)
-                    label_set = lxml.etree.Element('LabelSet')
-                    for valueVal, valName in sorted(signal.values.items(), key=lambda x: int(x[0])):
-                        label = lxml.etree.Element(
-                            'Label',
-                            name=valName.replace('"', ''),
-                            value=str(valueVal))
-                        label_set.append(label)
+                    multiplexor = signal
+                    multiplexor_elem = create_signal(signal, node_list, signal_type_enums, tag='Multiplex')
             # multiplexor found
             if multiplexor_elem is not None:
                 # ticker all potential muxgroups
-                for i in range(0, 1 << int(multiplexor_elem.get('length'))):
+                for i in range(0, 1 << int(multiplexor.size)):
                     empty = 0
                     muxgroup = lxml.etree.Element('MuxGroup', count=str(i))
                     for signal in frame.signals:
@@ -235,8 +241,6 @@ def dump(dbs, f, **_options):
                             empty = 1
                     if empty == 1:
                         multiplexor_elem.append(muxgroup)
-                        multiplexor_elem.append(value)
-                        multiplexor_elem.append(label_set)
                 message.append(multiplexor_elem)
 
             # standard-signals:
@@ -277,7 +281,8 @@ def parse_signal(signal, mux, namespace, nodelist, float_factory):
     values = signal.find('./' + namespace + 'Value')
     if values is not None:
         if 'type' in values.attrib:
-            valuetype = values.get('type')
+            # The KCD schema defines type as an XML token.
+            valuetype = values.attrib['type'].strip(' \t\r\n')
             if valuetype == "single" or valuetype == "double":
                 is_float = True
             elif valuetype == "unsigned":
@@ -369,7 +374,11 @@ def load(f, **options):
             if 'interval' in message.attrib:
                 new_frame.cycle_time = int(message.get('interval'))
 
-            if 'length' in message.attrib:
+            if message.get('fd') in ("true", "1"):
+                new_frame.is_fd = True
+
+            # "auto" is the default, the length is then computed from the signals
+            if message.get('length', "auto") != "auto":
                 dlc = int(message.get('length'))
                 new_frame.size = dlc
 
@@ -380,73 +389,7 @@ def load(f, **options):
 
             multiplex = message.find('./' + namespace + 'Multiplex')
             if multiplex is not None:
-                start_bit = 0
-                if 'offset' in multiplex.attrib:
-                    start_bit = int(multiplex.get('offset'))
-
-                signal_size = 1
-                if 'length' in multiplex.attrib:
-                    signal_size = int(multiplex.get('length'))
-
-                is_little_endian = True
-
-                min_value = None
-                max_value = None
-                values = multiplex.find('./' + namespace + 'Value')
-                if values is not None:
-                    if 'min' in values.attrib:
-                        min_value = float_factory(values.get('min'))
-                    if 'max' in values.attrib:
-                        max_value = float_factory(values.get('max'))
-
-                unit = ""
-                offset = float_factory('0')
-                factor = float_factory('1')
-                is_signed = False
-                if 'type' in multiplex.attrib:
-                    if multiplex.get('type') == 'signed':
-                        is_signed = True
-
-                receiver_names = []  # type: typing.List[str]
-                consumers = multiplex.findall('./' + namespace + 'Consumer')
-                for consumer in consumers:
-                    node_refs = consumer.findall('./' + namespace + 'NodeRef')
-                    for node_ref in node_refs:
-                        receiver_names.append(node_list[node_ref.get('id')])
-                new_signal = Signal(
-                    multiplex.get('name'),
-                    start_bit=int(start_bit),
-                    size=int(signal_size),
-                    is_little_endian=is_little_endian,
-                    is_signed=is_signed,
-                    factor=factor,
-                    offset=offset,
-                    unit=unit,
-                    receivers=receiver_names,
-                    multiplex='Multiplexor')
-
-                if min_value is not None:
-                    new_signal.min = min_value
-                if max_value is not None:
-                    new_signal.max = max_value
-
-                if is_little_endian is False:
-                    # motorola/big_endian set/convert startbit
-                    new_signal.set_startbit(start_bit)
-                notes = multiplex.findall('./' + namespace + 'Notes')
-                comment = ""
-                for note in notes:
-                    comment += note.text
-                new_signal.add_comment(comment)
-
-                label_sets = multiplex.findall('./' + namespace + 'LabelSet')
-                for label_set in label_sets:
-                    labels = label_set.findall('./' + namespace + 'Label')
-                    for label in labels:
-                        name = label.get('name')
-                        value = label.get('value')
-                        new_signal.add_values(value, name)
-
+                new_signal = parse_signal(multiplex, 'Multiplexor', namespace, node_list, float_factory)
                 new_frame.add_signal(new_signal)
 
                 mux_groups = multiplex.findall('./' + namespace + 'MuxGroup')

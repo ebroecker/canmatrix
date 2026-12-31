@@ -205,3 +205,13 @@ def test_sym():
             print(h(encoded))
             print(h(expected))
             assert encoded == expected
+
+
+def test_encode_multiplexor_given_as_value_name():
+    frame = canmatrix.Frame("Frame", size=2)
+    mux = canmatrix.Signal("Mux", start_bit=0, size=8, is_signed=False, multiplex="Multiplexor")
+    mux.add_values(1, "ModeA")
+    frame.add_signal(mux)
+    frame.add_signal(canmatrix.Signal("Data", start_bit=8, size=8, is_signed=False, multiplex=1))
+
+    assert frame.encode({"Mux": "ModeA", "Data": 5}) == bytearray([1, 5])

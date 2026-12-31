@@ -1,13 +1,16 @@
 API
 ===
 
-canmatrix.py
-____________
+Package
+_______
 
-.. automodule:: canmatrix.canmatrix
+.. automodule:: canmatrix
     :members:
 
-.. automodule:: canmatrix.Ecu
+Core model
+__________
+
+.. automodule:: canmatrix._canmatrix
     :members:
 
 .. automodule:: canmatrix.Frame
@@ -19,13 +22,13 @@ ____________
 .. automodule:: canmatrix.SignalGroup
     :members:
 
+.. automodule:: canmatrix.Pdu
+    :members:
+
+.. automodule:: canmatrix.Ecu
+    :members:
+
 .. automodule:: canmatrix.DecodedSignal
-    :members:
-
-.. automodule:: canmatrix.unpack_bitstring
-    :members:
-
-.. automodule:: canmatrix.pack_bitstring
     :members:
 
 .. automodule:: canmatrix.ArbitrationId
@@ -34,41 +37,50 @@ ____________
 .. automodule:: canmatrix.Define
     :members:
 
-cancluster.py
-_____________
-
-.. automodule:: canmatrix.cancluster
+.. automodule:: canmatrix.Endpoint
     :members:
-    
-compare.py
-__________
 
-.. automodule:: canmatrix.compare
+Format input and output
+_______________________
+
+.. automodule:: canmatrix.formats
     :members:
-    
-convert.py
-__________
+
+Conversion and comparison
+_________________________
 
 .. automodule:: canmatrix.convert
     :members:
 
-
-copy.py
-_______
+.. automodule:: canmatrix.compare
+    :members:
 
 .. automodule:: canmatrix.copy
     :members:
 
-j1939_decoder.py
-________________
+.. automodule:: canmatrix.join
+    :members:
+
+Command line interfaces
+_______________________
+
+.. automodule:: canmatrix.cli.convert
+    :members:
+
+.. automodule:: canmatrix.cli.compare
+    :members:
+
+Utilities and exceptions
+________________________
+
+.. automodule:: canmatrix.utils
+    :members:
+
+.. automodule:: canmatrix.exceptions
+    :members:
+
+J1939
+_____
 
 .. automodule:: canmatrix.j1939_decoder
     :members:
-
-utils.py
-________________
-
-.. automodule:: canmatrix.j1939_decoder
-    :members:
-
-    

@@ -1,6 +1,8 @@
+sphinx
+sphinx-rtd-theme
 lxml
 ldfparser
-xlrd
+xlrd==1.2.0
 xlwt
 openpyxl
 pyyaml

@@ -2,7 +2,7 @@
 import logging
 
 
-__version__ = "1.3.4"
+__version__ = "1.4.0"
 
 # Set default logging handler to avoid "No handler found" warnings in python 2.
 logging.getLogger(__name__).addHandler(logging.NullHandler())
@@ -15,12 +15,17 @@ from .Ecu import Ecu
 from .Endpoint import Endpoint
 from .Frame import Frame
 from .Pdu import Pdu
-from .Signal import Signal
+from .Signal import Signal, MultiplexerCondition
 from .SignalGroup import SignalGroup
 from .exceptions import (
     ExceptionTemplate,
     StartbitLowerZero,
     EncodingComplexMultiplexed,
+    MultiplexError,
+    MultiplexValidationError,
+    MultiplexConflictError,
+    UnsupportedMultiplexError,
+    ParseError,
     MissingMuxSignal,
     DecodingComplexMultiplexed,
     DecodingFrameLength,

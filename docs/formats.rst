@@ -75,51 +75,193 @@ ______
 +------+----+-----+-------------+---------+---------+---------+--------+---------+-------+-------+----------+------------+-------------+
 
 
+Multiplexed frames
+__________________
+
+The frame codec treats multiplexing as a forest, not as a single selector chain.
+All root selectors are evaluated, nested selectors are visited only when their
+parent branch is active, and static signals are always included.  Decoding
+returns only active signals.  Encoding uses the same active-signal set and
+requires a value for every root selector and for every active nested selector.
+Named selector values, scaling and ``fill_value`` are supported.
+
+``Signal.multiplexer_conditions`` contains the canonical list of
+``MultiplexerCondition(parent, value_ranges)`` objects.  A signal is active when
+all of its parent conditions match; ranges belonging to one parent are
+alternatives.  ``muxer_for_signal`` and ``mux_val_grp`` remain as the legacy
+view for a single parent.  They are cleared for multi-parent signals rather
+than presenting one parent as if it were the only one.
+
+Missing parents, duplicate selector names, cycles, missing selector values and
+overlaps between simultaneously active advanced-multiplex branches raise
+defined exceptions.  Overlaps in mutually exclusive branches are valid.
+``Frame.is_complex_multiplexed`` and ``EncodingComplexMultiplexed`` remain for
+compatibility, but the flag is no longer the codec's encode/decode switch.
+
+Format support for advanced multiplexing is:
+
++---------+---------------------------------------------------------------+
+| Format  | Multiplex support                                             |
++=========+===============================================================+
+| DBC     | Independent roots, nested selectors, ranges and multiple      |
+|         | ``SG_MUL_VAL_`` parents are imported and exported.            |
++---------+---------------------------------------------------------------+
+| JSON    | The complete condition list is round-tripped, including the   |
+| YAML    | compact export mode (not only ``ExportAll``).                 |
++---------+---------------------------------------------------------------+
+| ARXML   | Supported selector trees are exported as multiplexed I-PDUs.  |
+|         | Unsupported structures raise an explicit error.               |
++---------+---------------------------------------------------------------+
+
+The current ARXML representation has explicit limits: selectors must be
+unsigned integers of 1--64 bits, condition values must fit their raw selector
+range, and at most 65,536 expanded selector values are accepted per frame.
+Multi-parent AND conditions, more than one nested selector for the same parent
+value, signal groups and PDU containers are rejected.  Independent roots and
+static signals must occupy disjoint whole-byte ranges.  Adjacent selector codes
+are canonicalized during import, so separate adjacent range boundaries can be
+merged without changing activation semantics.  Every unsupported structure
+raises ``UnsupportedMultiplexError`` before output is written.
+
+Other exporters retain their existing simple-multiplex support.  If they cannot
+represent an advanced structure losslessly, export raises
+``UnsupportedMultiplexError`` instead of dropping a frame, a parent or a value
+range.  This applies to both ``canmatrix.formats.dump`` and direct format-module
+``dump`` calls.
+
+
 Scapy Export
+=======
+Supported file formats
+======================
+
+Canmatrix provides importers and exporters for several CAN database formats.
+Availability depends on the installed optional dependencies; see
+:doc:`installation` for the corresponding extras. The table describes file-level
+import and export support. Support for individual properties such as scaling,
+attributes or multiplexing varies by format.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Format
+     - Import
+     - Export
+     - Extra
+     - Notes
+   * - ARXML (``.arxml``)
+     - yes
+     - yes
+     - ``arxml`` (``lxml``)
+     - AUTOSAR 3.2.3 and 4.1.0 export
+   * - CSV (``.csv``)
+     - no
+     - yes
+     - none
+     - Tabular export
+   * - DBC (``.dbc``)
+     - yes
+     - yes
+     - none
+     - Vector CANdb
+   * - DBF (``.dbf``)
+     - yes
+     - yes
+     - none
+     - Busmaster
+   * - EDS (``.eds``)
+     - yes
+     - no
+     - ``eds`` (``canopen``)
+     - CANopen
+   * - Fibex (``.xml``)
+     - yes
+     - yes
+     - ``fibex`` (``lxml``)
+     - Fibex XML
+   * - JSON (``.json``)
+     - yes
+     - yes
+     - none
+     - Optional Canard-compatible export
+   * - KCD (``.kcd``)
+     - yes
+     - yes
+     - ``kcd`` (``lxml``)
+     - Kayak
+   * - LDF (``.ldf``)
+     - yes
+     - no
+     - ``ldf`` (``ldfparser``)
+     - LIN description
+   * - ODX (``.odx``)
+     - yes
+     - no
+     - ``odx`` (``lxml``)
+     - Diagnostic data
+   * - Scapy (``.py``)
+     - no
+     - yes
+     - none
+     - Python decoder
+   * - SYM (``.sym``)
+     - yes
+     - yes
+     - none
+     - PEAK PCAN Symbol Editor
+   * - Wireshark (``.lua``)
+     - no
+     - yes
+     - none
+     - Lua dissector
+   * - XLS (``.xls``)
+     - yes
+     - yes
+     - ``xls`` (``xlrd==1.2.0``, ``xlwt``)
+     - Excel workbook
+   * - XLSX (``.xlsx``)
+     - yes
+     - yes
+     - ``xlsx`` (``openpyxl``)
+     - Excel workbook
+   * - YAML (``.yaml``)
+     - yes
+     - yes
+     - ``yaml`` (``pyyaml``)
+     - Mirrors the JSON structure
+
+The format is normally detected from the filename extension. Use
+``canconvert --input_format FORMAT`` to override input detection and
+``canconvert --force_output FORMAT`` to override the output format. The current
+list of available formats is also printed by ``canconvert --help``.
+
+Scapy export
 ____________
 
-Create can frame decoder for some can definition
+Create a Python frame decoder from a CAN definition::
 
-Example:
+    canconvert source.dbc target.py
 
-    $ canconvert source.dbc target.py
-
-in scapy use like this:
+The generated module defines one ``SignalPacket`` subclass per frame and
+registers the frame classes with ``bind_layers``. If ``target.py`` is on the
+Python path, import it before opening the socket:
 
 .. code-block:: python
 
-    load_contrib("target")
-    sock = CANSocket("can0", basecls=DBC)
+    import target
+    sock = CANSocket("can0")
     pkt = sock.recv()
 
-
-Wireshark Dissector
+Wireshark dissector
 ___________________
 
-    $ canconvert source.dbc target.py
+Create a Lua dissector from a DBC file::
 
-Example:
+    canconvert source.dbc target.lua
 
-    $ canconvert source.sdbc target.lua
+Load the generated script in Wireshark::
 
-in wireshark use like this:
+    wireshark -X lua_script:target.lua
 
-    $ wireshark -X lua_script:target.lua
-
-    Linux socketcan can directly traced with wireshark. In wireshark select some can frame.
-    Right-click and select *decode as* and select *SIGNALDECODE* as subdissector
-
-    *dissect_canneloni.lua* in the canmatrix example folder shows an example for decoding can
-    frames which are packet in UDP frames by cannelone (https://github.com/mguentner/cannelloni, https://github.com/PhilippFux/cannelloni)
-
-    you could use it like:
-
-    .. code-block:: bash
-
-        $ chdir canmatrix/examples
-        $ canconvert some.dbc can_database.lua
-        $ wireshark wireshark -X lua_script:dissect_cannelloni.lua
-
-    note: default cannelloni is mapped to UDP port 3333, you have to change it
-
-    note: *can_database* is hard coded in *dissect_cannelloni.lua*, you can customize it there
+In Wireshark, select *Analyze*, then *Decode As* and choose the generated
+dissector for the relevant CAN traffic.

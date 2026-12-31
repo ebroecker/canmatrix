@@ -1,6 +1,8 @@
 import os
 import io
 
+import pytest
+
 import canmatrix.formats.scapy
 
 from canmatrix.Frame import Frame
@@ -28,6 +30,22 @@ def test_scapy_muliplexed_frame():
     assert "myMuxer == 1" in outscapy.getvalue().decode("utf8")
 
 
+def test_scapy_skips_floats_with_64_bits(caplog):
+    db = CanMatrix()
+    db.add_frame(Frame("Position", size=8))
+    db.frames[0].add_signal(Signal("Latitude", size=64, is_float=True))
+    db.add_frame(Frame("Engine", size=8))
+    db.frames[1].add_signal(Signal("Temperature", size=32, is_float=True))
+
+    outscapy = io.BytesIO()
+    canmatrix.formats.dump(db, outscapy, "scapy")
+
+    generated = outscapy.getvalue().decode("utf8")
+    assert "Latitude" not in generated
+    assert 'SignalField("Temperature", default=0, start=0, size=32' in generated
+    assert "Position.Latitude is not exported" in caplog.text
+
+
 def test_scapy_signal_exists():
     db = CanMatrix()
 
@@ -37,6 +55,22 @@ def test_scapy_signal_exists():
     outscapy = io.BytesIO()
     canmatrix.formats.dump(db, outscapy, "scapy")
     assert 'SignalField("some_signal", default=0, start=3, size=11, scaling=1.5, offset=42, unit="cm", fmt="<b")' in outscapy.getvalue().decode("utf8")
+
+
+@pytest.mark.parametrize("factor, offset, expected", [
+    ("0.0000001", 0, ', fmt="<b", ndigits=7)'),
+    ("0.5", "-40.00025", ', fmt="<b", ndigits=5)'),
+    ("0.001", "1000", ', fmt="<b")'),
+])
+def test_scapy_keeps_fractional_digits(factor, offset, expected):
+    db = CanMatrix()
+    db.add_frame(Frame("Position"))
+    db.frames[0].add_signal(Signal("Latitude", size=32, factor=factor, offset=offset))
+
+    outscapy = io.BytesIO()
+    canmatrix.formats.dump(db, outscapy, "scapy")
+    assert expected in outscapy.getvalue().decode("utf8")
+
 
 def test_scapy_get_fmt():
     assert canmatrix.formats.scapy.get_fmt(Signal(is_little_endian=True, is_float=True, is_signed=True)) == "<f"

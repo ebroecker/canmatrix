@@ -25,7 +25,9 @@
 
 import collections
 import decimal
+import io
 import logging
+import re
 import sys
 import typing
 from builtins import *
@@ -95,22 +97,65 @@ def format_float(f):  # type: (typing.Any) -> str
     return s.upper()
 
 
-def create_signal(db, signal):  # type: (canmatrix.CanMatrix, canmatrix.Signal) -> str
-    output = ""
-    quote_name = not signal.name.isidentifier()
-    if quote_name:
-        output += 'Var="%s" ' % signal.name
+def quote(text):
+    # type: (str) -> str
+    """Put a text in quotes. A quote in the text gets a backslash."""
+    return '"{}"'.format(str(text).replace('"', '\\"'))
+
+
+def split_comment(line):
+    # type: (str) -> typing.Tuple[str, str]
+    """Split a line from its comment. A // inside of quotes does not start a comment."""
+    for match in re.finditer(r'"(?:\\"|[^"])*?"(?=[ \t,)/]|$)|//', line):
+        if match.group() == '//':
+            return line[:match.start()].strip(), line[match.end():].strip()
+    return line.strip(), ""
+
+
+def split_fields(line):
+    # type: (str) -> typing.List[str]
+    """Split a line at spaces outside of quotes. The quotes around a text are removed."""
+    fields = []
+    # a quote without a second one, like in /u:in", belongs to the text
+    for field in re.findall(r'(?:[^ \t"]|"(?:\\"|[^"])*?"(?=[ \t]|$)|")+', line):
+        switch, _, text = field.partition('"')
+        if text.endswith('"'):
+            field = switch + text[:-1].replace('\\"', '"')
+        fields.append(field)
+    return fields
+
+
+BASE_TYPES = ('unsigned', 'bit', 'raw', 'signed', 'float', 'double', 'char', 'string')
+
+
+def text_to_raw(text, signal):
+    # type: (str, canmatrix.Signal) -> int
+    """Get the raw value of a signal that contains the text."""
+    size = signal.size // 8
+    data = text.encode('iso-8859-1', 'replace')[:size].ljust(size, b'\0')
+    return int.from_bytes(data, 'little' if signal.is_little_endian else 'big')
+
+
+def raw_to_text(value, signal):
+    # type: (int, canmatrix.Signal) -> str
+    """Get the text that a signal contains, empty if there are unprintable characters."""
+    size = signal.size // 8
+    data = (value % 256 ** size).to_bytes(size, 'little' if signal.is_little_endian else 'big')
+    text = data.rstrip(b'\0').decode('iso-8859-1')
+    return text if text.isprintable() else ""
+
+
+def create_signal(db, signal, enum_name=None, type_name=None):
+    # type: (canmatrix.CanMatrix, canmatrix.Signal, typing.Optional[str], typing.Optional[str]) -> str
+    output = "Var=%s " % format_name(signal.name)
+    if type_name or signal.type_label:
+        output += (type_name or signal.type_label) + " "
+    elif signal.is_float:
+        output += "double " if signal.size == 64 else "float "
+    elif signal.is_signed:
+        output += "signed "
     else:
-        output += "Var=%s " % signal.name
-    if signal.type_label:
-        output += signal.type_label + " "
-    else:
-        if signal.is_signed:
-            output += "signed "
-        elif signal.is_float:
-            output += "float "
-        else:
-            output += "unsigned "
+        output += "unsigned "
 
     start_bit = signal.get_startbit()
     if not signal.is_little_endian:
@@ -122,11 +167,9 @@ def create_signal(db, signal):  # type: (canmatrix.CanMatrix, canmatrix.Signal) 
         output += "-h "
     if len(signal.unit) > 0:
         t = signal.unit[0:16]
-        if " " in t:
-            format_string = '/u:"%s" '
-        else:
-            format_string = '/u:%s '
-        output += format_string % t
+        if " " in t or '"' in t or "//" in t:
+            t = quote(t)
+        output += "/u:%s " % t
     if float(signal.factor) != 1:
         output += "/f:%s " % (format_float(signal.factor))
     if float(signal.offset) != 0:
@@ -143,22 +186,22 @@ def create_signal(db, signal):  # type: (canmatrix.CanMatrix, canmatrix.Signal) 
         output += "/p:%d " % (int(display_decimal_places))
 
     if len(signal.values) > 0:
-        val_tab_name = signal.enumeration
-        if val_tab_name is None:
-            val_tab_name = signal.name
-
-        output += "/e:%s " % val_tab_name
+        output += "/e:%s " % (get_enum_name(signal) if enum_name is None else enum_name)
 
 
     default = signal.initial_value  # type: ignore
     min_ok = signal.min is None or default >= signal.min
     max_ok = signal.max is None or default <= signal.max
-    if min_ok and max_ok:
+    if signal.type_label == 'string':
+        text = raw_to_text(int(default), signal)
+        if text:
+            output += '/d:"{}" '.format(text.replace('"', '\\"'))
+    elif min_ok and max_ok:
         output += "/d:{} ".format(default)
 
     long_name = signal.attributes.get('LongName')
     if long_name is not None:
-        output += '/ln:"{}" '.format(long_name)
+        output += '/ln:{} '.format(quote(long_name))
 
     output = output.rstrip()
     if signal.comment is not None and len(signal.comment) > 0:
@@ -166,37 +209,78 @@ def create_signal(db, signal):  # type: (canmatrix.CanMatrix, canmatrix.Signal) 
     output += "\n"
     return output
 
-def create_enum_from_signal_values(signal):
-    enum_dict = {}
-    if len(signal.values) > 0:
-        val_tab_name = signal.enumeration
-        if val_tab_name is None:
-            val_tab_name = signal.name
+def format_name(name):
+    # type: (str) -> str
+    """Put a name in quotes if it contains spaces or special characters."""
+    return name if name.isidentifier() else '"{}"'.format(name)
 
-        if val_tab_name not in enum_dict:
-            enum_dict[val_tab_name] = "enum " + val_tab_name + "(" + ', '.join(
-                '%s="%s"' %
-                (key, val) for (
-                    key, val) in sorted(
-                    signal.values.items())) + ")"
-    return enum_dict
+
+def format_enum_values(values):  # type: (typing.Mapping[int, str]) -> str
+    return ', '.join('{}={}'.format(value, quote(name)) for value, name in sorted(values.items()))
+
+
+def get_enum_name(signal):  # type: (canmatrix.Signal) -> str
+    if signal.enumeration is not None:
+        return signal.enumeration
+    # unlike other names, the name of an enum is not read with quotes
+    return re.sub(r'\W', '_', signal.name)
+
+
+def add_signal_enums(enum_dict, signal):
+    # type: (typing.MutableMapping[str, str], canmatrix.Signal) -> typing.Tuple[typing.Optional[str], ...]
+    """
+    Add the value table of the signal to enum_dict.
+
+    Return the name of the enum and, if the type of the signal is an enum, the name of
+    the type. The type takes precedence on load, so it needs the values of the signal too.
+    """
+    if len(signal.values) == 0:
+        return None, None
+    enum_values = format_enum_values(signal.values)
+    enum_name = add_enum(enum_dict, get_enum_name(signal), enum_values)
+    if not signal.type_label or signal.type_label in BASE_TYPES:
+        return enum_name, None
+    return enum_name, add_enum(enum_dict, signal.type_label, enum_values)
+
+
+def add_enum(enum_dict, base_name, enum_values):
+    # type: (typing.MutableMapping[str, str], str, str) -> str
+    """
+    Add the value table to enum_dict and return the name of the enum.
+
+    Signals can share a name but have different value tables. The name of an enum is
+    unique in a .sym file, so a number is appended if the name is used by another table.
+    """
+    enum_name = base_name
+    number = 1
+    while enum_dict.setdefault(enum_name, enum_values) != enum_values:
+        number += 1
+        enum_name = "{}_{}".format(base_name, number)
+    return enum_name
+
 
 def dump(db, f, **options):  # type: (canmatrix.CanMatrix, typing.IO, **typing.Any) -> None
     """
     export canmatrix-object as .sym file (compatible to PEAK-Systems)
     """
+    from canmatrix.formats import _validate_multiplex_export
+    _validate_multiplex_export(db, "sym", options)
+
     sym_encoding = options.get('symExportEncoding', 'iso-8859-1')
     ignore_encoding_errors = options.get("ignoreEncodingErrors", "strict")
 
-    enum_dict = {}
-    for enum_name, enum_values in db.value_tables.items():
-        enum_dict[enum_name] = "enum {}({})".format(enum_name, ', '.join('{}="{}"'.format(*items) for items in sorted(enum_values.items())))
+    enum_dict = {name: format_enum_values(values) for name, values in db.value_tables.items()}
     enums = "{ENUMS}\n"
 
+    # CAN FD needs version 6, which also has other keywords for enums and the frame length
+    is_version_6 = db.contains_fd
+    enum_keyword = "Enum=" if is_version_6 else "enum "
+    length_keyword = "Len" if is_version_6 else "DLC"
+
     header = """\
-FormatVersion=5.0 // Do not edit this line!
+FormatVersion={} // Do not edit this line!
 Title=\"{}\"
-""".format(db.attribute("Title", "canmatrix-Export"))
+""".format("6.0" if is_version_6 else "5.0", db.attribute("Title", "canmatrix-Export"))
     f.write(header.encode(sym_encoding, ignore_encoding_errors))
 
     def send_receive(for_frame):
@@ -222,7 +306,7 @@ Title=\"{}\"
 
         # trigger all frames
         for frame in frames:
-            name = "[" + frame.name + "]\n"
+            name = "[" + format_name(frame.name) + "]\n"
 
             if frame.arbitration_id.extended == 1:
                 id_type = "ID=%08Xh" % frame.arbitration_id.id
@@ -232,15 +316,14 @@ Title=\"{}\"
                 id_type += "\t// " + \
                     frame.comment.replace('\n', ' ').replace('\r', ' ')
             id_type += "\n"
-            if frame.arbitration_id.extended == 1:
-                id_type += "Type=Extended\n"
-            else:
-                id_type += "Type=Standard\n"
+            id_type += "Type={}{}\n".format(
+                "FD" if frame.is_fd else "",
+                "Extended" if frame.arbitration_id.extended == 1 else "Standard")
 
-            # check if frame has multiplexed signals
+            # check if frame has multiplexed signals, a multiplexor alone is written as a normal signal
             multiplex = 0
             for signal in frame.signals:
-                if signal.multiplex is not None:
+                if signal.multiplex is not None and signal.multiplex != 'Multiplexor':
                     multiplex = 1
 
             if multiplex == 1:
@@ -266,13 +349,13 @@ Title=\"{}\"
                             if first == 0:
                                 mux_out += id_type
                                 first = 1
-                            mux_out += "DLC=%d\n" % frame.size
+                            mux_out += "%s=%d\n" % (length_keyword, frame.size)
                             if frame.cycle_time != 0:
                                 mux_out += "CycleTime=" + str(frame.effective_cycle_time) + "\n"
 
                             mux_name = frame.mux_names.get(i, mux_signal.name + "%d" % i)
 
-                            mux_out += "Mux=" + mux_name
+                            mux_out += "Mux=" + format_name(mux_name)
                             start_bit = mux_signal.get_startbit()
                             s = str(i)
                             if len(s) > 1:
@@ -280,7 +363,7 @@ Title=\"{}\"
                                     '{:X}'.format(int(mux_signal.calc_max()))
                                 )
                                 s = '{:0{}X}h'.format(i, length)
-                            if not signal.is_little_endian:
+                            if not mux_signal.is_little_endian:
                                 # Motorola
                                 mux_out += " %d,%d %s -m" % (start_bit, mux_signal.size, s)
                             else:
@@ -298,25 +381,51 @@ Title=\"{}\"
                     if found == 1:
                         for signal in frame.signals:
                             if signal.multiplex == i or signal.multiplex is None:
-                                mux_out += create_signal(db, signal)
-                                enum_dict.update(create_enum_from_signal_values(signal))
+                                mux_out += create_signal(db, signal, *add_signal_enums(enum_dict, signal))
                         output += mux_out + "\n"
 
             else:
                 # no multiplex signals in frame, just 'normal' signals
                 output += name
                 output += id_type
-                output += "DLC=%d\n" % frame.size
+                output += "%s=%d\n" % (length_keyword, frame.size)
                 if frame.cycle_time != 0:
                     output += "CycleTime=" + str(frame.effective_cycle_time) + "\n"
                 for signal in frame.signals:
-                    output += create_signal(db, signal)
-                    enum_dict.update(create_enum_from_signal_values(signal))
+                    output += create_signal(db, signal, *add_signal_enums(enum_dict, signal))
                 output += "\n"
-    enums += '\n'.join(sorted(enum_dict.values()))
+    enums += '\n'.join(sorted("{}{}({})".format(enum_keyword, *item) for item in enum_dict.items()))
     # write output file
     f.write((enums + '\n').encode(sym_encoding, ignore_encoding_errors))
     f.write(output.encode(sym_encoding, ignore_encoding_errors))
+
+
+# types without a length in the section {SIGNALS} of version 6
+TYPE_LENGTHS = {'bit': '1', 'char': '8', 'float': '32', 'double': '64'}
+
+
+def get_signal_definitions(text):
+    # type: (str) -> typing.Dict[str, typing.Tuple[typing.List[str], str]]
+    """Read the section {SIGNALS} of version 6, which can also follow the frames.
+
+    :return: name of the signal -> (type, length and switches, comment)"""
+    definitions = {}
+    in_signals = False
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith('{'):
+            in_signals = line.startswith('{SIGNALS}')
+        elif in_signals and line.startswith('Sig='):
+            line, comment = split_comment(line[4:])
+            try:
+                fields = split_fields(line)
+                if fields[1] in TYPE_LENGTHS:
+                    fields.insert(2, TYPE_LENGTHS[fields[1]])
+            except (IndexError, ValueError):
+                # the frames that use the signal add the load error
+                continue
+            definitions[fields[0]] = (fields[1:], comment)
+    return definitions
 
 
 def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatrix
@@ -330,7 +439,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
     float_factory = FloatFactory.get_float_factory()
 
     class Mode(object):
-        glob, enums, send, sendReceive, receive = list(range(5))
+        glob, enums, send, sendReceive, receive, signals = list(range(6))
     mode = Mode.glob
 
     frame_name = ""
@@ -342,6 +451,10 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
     db.add_signal_defines("HexadecimalOutput", 'BOOL False True')
     db.add_signal_defines("DisplayDecimalPlaces", 'INT 0 65535')
     db.add_signal_defines("LongName", 'STR')
+
+    content = f.read()
+    signal_definitions = get_signal_definitions(content.decode(sym_import_encoding))
+    f = io.BytesIO(content)
 
     for line_count, line in enumerate(f, 1):
         try:
@@ -358,6 +471,9 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
             if line[0:7] == "{ENUMS}":
                 mode = Mode.enums
                 continue
+            if line.startswith("{SIGNALS}"):
+                mode = Mode.signals
+                continue
             if line[0:6] == "{SEND}":
                 mode = Mode.send
                 continue
@@ -372,26 +488,27 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 # just ignore headers...
                 continue
             elif mode == Mode.enums:
-                line = line.strip()
-                if line.startswith('enum'):
+                line = split_comment(line)[0]
+                if line.lower().startswith('enum'):
                     while not line[5:].strip().endswith(')'):
-                        line = line.split('//')[0]
                         if sys.version_info > (3, 0):  # is there a clean way to to it?
                             next_line = f.readline().decode(sym_import_encoding)
                         else:
                             next_line = next(f).decode(sym_import_encoding)
                         if next_line == "":
                             raise EOFError("Reached EOF before finding terminator for enum :\"{}\"".format(line))
-                        line += next_line.strip()
-                    line = line.split('//')[0]
+                        line += split_comment(next_line)[0]
                     temp_array = line[5:].strip().rstrip(')').split('(', 1)
                     val_table_name = temp_array[0]
-                    split = canmatrix.utils.quote_aware_comma_split(temp_array[1])
+                    # \" is a quote in a name, unless the next value or the end follows
+                    values = re.sub(r'\\"(?!\s*(?:,\s*[-.\w]+\s*=\s*"|,?\s*$))', '\0', temp_array[1])
+                    split = canmatrix.utils.quote_aware_comma_split(values)
                     temp_array = [s.rstrip(',') for s in split]
                     temp_val_table = {}
-                    for entry in temp_array:
-                        temp_val_table[entry.split('=')[0].strip()] = entry.split('=')[
-                            1].replace('"', '').strip()
+                    for entry in filter(None, temp_array):
+                        value, _, value_name = entry.partition('=')
+                        value_name = value_name.replace('"', '').replace('\0', '"')
+                        temp_val_table[value.strip()] = value_name.strip()
                     db.add_value_table(val_table_name, temp_val_table)
 
             elif mode in {Mode.send, Mode.sendReceive, Mode.receive}:
@@ -419,22 +536,22 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                         )
 
                 # key value:
-                elif line.startswith('Var') or line.startswith('Mux'):
+                elif line.startswith(('Var', 'Mux', 'Sig')):
                     tmp_mux = line[:3]
                     line = line[4:]
                     # comment = ""
                     index_offset = 1
                     if tmp_mux == "Mux":
                         index_offset = 0
-                    comment = ""
-                    if '//' in line:
-                        split = line.split('//', 1)
-                        comment = split[1].strip()
-                        line = split[0].strip()
-                    line = line.replace('  ', ' "" ')
-
-                    temp_array = canmatrix.utils.quote_aware_space_split(line)
+                    line, comment = split_comment(line)
+                    temp_array = split_fields(line)
                     sig_name = temp_array[0]
+                    if tmp_mux == "Sig":
+                        # version 6: only the start bit is given here
+                        fields, signal_comment = signal_definitions[sig_name]
+                        comment = comment or signal_comment
+                        position = "{},{}".format(temp_array[1] if len(temp_array) > 1 else 0, fields[1])
+                        temp_array = [sig_name, fields[0], position] + fields[2:]
 
                     is_float = False
                     is_ascii = False
@@ -495,7 +612,9 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                                 line=line,
                             )
                         frame.mux_names[multiplexor] = sig_name
-                        index_offset = 2
+                        # switches follow the name, the start bit and length
+                        # and the multiplexer value
+                        index_offset = 1
 
                     for switch in temp_array[index_offset + 2:]:
                         if switch == "-m":
@@ -579,6 +698,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                             is_little_endian=intel,
                             is_signed=is_signed,
                             is_float=is_float,
+                            is_ascii=is_ascii,
                             factor=factor,
                             offset=offset,
                             unit=unit,
@@ -603,6 +723,9 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                         # signal.add_comment(comment)
                         # ... (1 / ...) because this somehow made 59.8/0.1 be 598.0 rather than 597.9999999999999
                         if start_value is not None:
+                            # older exports have /d:0.0 if there is no text
+                            if type_label == 'string' and start_value != "0.0":
+                                start_value = text_to_raw(start_value, signal)
                             signal.initial_value = float_factory(start_value)
                         frame.add_signal(signal)
                     if long_name is not None:
@@ -621,13 +744,16 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                     frame.arbitration_id.id = int(line.split('=')[1].strip()[:-1], 16)
                     frame.add_comment(comment)
                 elif line.startswith('Type'):
-                    if line.split('=')[1][:8] == "Extended":
+                    frame_type = line.split('=')[1].strip()
+                    if frame_type.startswith(("Extended", "FDExtended")):
                         frame.arbitration_id.extended = 1
-                elif line.startswith('DLC'):
+                    frame.is_fd = frame_type.startswith("FD")
+                elif line.startswith(('DLC', 'Len')):
                     frame.size = int(line.split('=')[1])
 
                 elif line.startswith('CycleTime'):
-                    frame.cycle_time = int(line.split('=')[1].strip())
+                    # the time can be followed by the switch -p
+                    frame.cycle_time = int(line.split('=')[1].split()[0])
                 #        else:
                 #                print line
                 # else:

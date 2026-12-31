@@ -91,9 +91,9 @@ class CanMatrix(object):
     ecus = attr.ib(factory=list)  # type: typing.MutableSequence[Ecu]
     frames = attr.ib(factory=list)  # type: typing.MutableSequence[Frame]
 
-    frames_dict_name = attr.ib(factory=dict)  # type: typing.MutableSequence[Frame]
-    frames_dict_id = attr.ib(factory=dict)  # type: typing.MutableSequence[Frame]
-    _frames_dict_id_extend = {}
+    frames_dict_name = attr.ib(factory=dict)  # type: typing.MutableMapping[str, Frame]
+    frames_dict_id = attr.ib(factory=dict)  # type: typing.MutableMapping[typing.Tuple[int, typing.Optional[bool]], Frame]
+    _frames_dict_id_extend = attr.ib(factory=dict)  # type: typing.MutableMapping[typing.Tuple[int, bool], Frame]
     signal_defines = attr.ib(factory=dict)  # type: typing.MutableMapping[str, Define]
     frame_defines = attr.ib(factory=dict)  # type: typing.MutableMapping[str, Define]
     global_defines = attr.ib(factory=dict)  # type: typing.MutableMapping[str, Define]
@@ -231,6 +231,8 @@ class CanMatrix(object):
             self.frame_defines[name].set_default(value)
         if name in self.ecu_defines:
             self.ecu_defines[name].set_default(value)
+        if name in self.env_defines:
+            self.env_defines[name].set_default(value)
         if name in self.global_defines:
             self.global_defines[name].set_default(value)
 
@@ -270,42 +272,51 @@ class CanMatrix(object):
             del self.ecu_defines[element]
 
         defines_to_delete = set()
+        signals = list(self.signals)
+        for frame in self.frames:
+            signals += frame.signals
+            for pdu in frame.pdus:
+                signals += pdu.signals
         for signal_define in self.signal_defines:
-            for frame in self.frames:
-                for signal in frame.signals:
-                    if signal_define in signal.attributes:
-                        break
-                else:
-                    defines_to_delete.add(signal_define)
+            for signal in signals:
+                if signal_define in signal.attributes:
+                    break
+            else:
+                defines_to_delete.add(signal_define)
         for element in defines_to_delete:
             del self.signal_defines[element]
 
-    def get_frame_by_id(self, arbitration_id):  # type: (ArbitrationId) -> typing.Union[Frame, None]
-        """Get Frame by its arbitration id.
-
-        :param ArbitrationId arbitration_id: Frame id as canmatrix.ArbitrationId
-        :rtype: Frame or None
-        """
-        hash_name = f"{arbitration_id.id}_{arbitration_id.extended}"
-        
-        frame = self._frames_dict_id_extend.get(hash_name, None)
-        if frame is not None:
-            return frame
-        for frame in self.frames:
-            if frame.arbitration_id == arbitration_id:
-                # found ID while ignoring extended or standard
-                self._frames_dict_id_extend[hash_name] = frame
-                return frame
-        return None
-    
     def frame_by_id(self, arbitration_id):  # type: (ArbitrationId) -> typing.Union[Frame, None]
-        """Get Frame by its arbitration id.
+        """Get Frame by its arbitration id. Always searches, never cached (#872/#884).
+
         :param ArbitrationId arbitration_id: Frame id as canmatrix.ArbitrationId
         :rtype: Frame or None
         """
         for test in self.frames:
             if test.arbitration_id == arbitration_id:
-                # found ID while ignoring extended or standard
+                return test
+        return None
+
+    def get_frame_by_arbitration_id(self, arbitration_id):  # type: (ArbitrationId) -> typing.Union[Frame, None]
+        """Get Frame by its arbitration id, using a cache (see #774, #872).
+
+        ArbitrationId is not hashable, so the cache is keyed by the derived
+        tuple (id, extended). Cache misses fall back to a linear search and
+        populate the cache. The cache is invalidated by add_frame,
+        remove_frame (del_frame delegates to it) and merge; use frame_by_id
+        if you need a guaranteed fresh lookup after manipulating self.frames
+        directly.
+
+        :param ArbitrationId arbitration_id: Frame id as canmatrix.ArbitrationId
+        :rtype: Frame or None
+        """
+        cache_key = (arbitration_id.id, arbitration_id.extended)
+        frame = self._frames_dict_id_extend.get(cache_key, None)
+        if frame is not None:
+            return frame
+        for test in self.frames:
+            if test.arbitration_id == arbitration_id:
+                self._frames_dict_id_extend[cache_key] = test
                 return test
         return None
 
@@ -320,15 +331,51 @@ class CanMatrix(object):
                 return test
         return None
 
-    def get_frame_by_id(self, id: int
-                        ) -> typing.Union[Frame.Frame, None]:
+    @staticmethod
+    def _frame_id_cache_key(frame):  # type: (Frame.Frame) -> typing.Tuple[int, typing.Optional[bool]]
+        """Return cache key for frames_dict_id, distinguishing header_id and standard/extended CAN IDs."""
+        if frame.header_id is not None:
+            return (frame.header_id, None)
+        return (frame.arbitration_id.id, frame.arbitration_id.extended)
+
+    def _remove_frame_from_caches(self, frame):  # type: (Frame.Frame) -> None
+        self._frames_dict_id_extend = {}
+        if self.frames_dict_name.get(frame.name) is frame:
+            del self.frames_dict_name[frame.name]
+        id_key = self._frame_id_cache_key(frame)
+        if self.frames_dict_id.get(id_key) is frame:
+            del self.frames_dict_id[id_key]
+
+    def get_frame_by_id(
+        self,
+        id: int,
+        extended: typing.Optional[bool] = None,
+    ) -> typing.Union[Frame.Frame, None]:
         """Get Frame by id.
 
-        :param str name: Frame id to search for
+        :param int id: Frame id to search for
+        :param bool or None extended: Optional extended-id filter; when None, prefers header_id then standard then extended
         :rtype: Frame or None
         """
-
-        return self.frames_dict_id[id]
+        candidate_keys = (
+            [(id, extended)]
+            if extended is not None
+            else [(id, None), (id, False), (id, True)]
+        )
+        for key in candidate_keys:
+            frame = self.frames_dict_id.get(key)
+            if frame is not None:
+                return frame
+        matches = {}
+        for test in self.frames:
+            key = self._frame_id_cache_key(test)
+            if key in candidate_keys and key not in matches:
+                matches[key] = test
+        for key in candidate_keys:
+            if key in matches:
+                self.frames_dict_id[key] = matches[key]
+                return matches[key]
+        return None
 
     def frame_by_pgn(self, pgn):  # type: (int) -> typing.Union[Frame, None]
         """Get Frame by pgn (j1939).
@@ -338,6 +385,8 @@ class CanMatrix(object):
         """
 
         for test in self.frames:
+            if not test.arbitration_id.extended:
+                continue
             if test.arbitration_id.pgn == ArbitrationId.ArbitrationId.from_pgn(pgn).pgn:
                 # canmatrix.ArbitrationId.from_pgn(pgn).pgn instead
                 # of just pgn is needed to do the pf >= 240 check
@@ -361,8 +410,13 @@ class CanMatrix(object):
         :param str name: Frame name to search for
         :rtype: Frame or None
         """
-
-        return self.frames_dict_name[name]
+        frame = self.frames_dict_name.get(name)
+        if frame is not None:
+            return frame
+        frame = self.frame_by_name(name)
+        if frame is not None:
+            self.frames_dict_name[name] = frame
+        return frame
 
     def glob_frames(self, globStr):  # type: (str) -> typing.List[Frame]
         """Find Frames by given glob pattern.
@@ -410,20 +464,19 @@ class CanMatrix(object):
         self.frames.append(frame)
         self._frames_dict_id_extend = {}
         self.frames_dict_name[frame.name] = frame
-        if frame.header_id:
-            self.frames_dict_id[frame.header_id] = frame
-        elif frame.arbitration_id.id:
-            self.frames_dict_id[frame.arbitration_id.id] = frame
+        self.frames_dict_id[self._frame_id_cache_key(frame)] = frame
 
         return self.frames[len(self.frames) - 1]
 
-    def remove_frame(self, frame):  # type: (Frame) -> None
-        """Remove the Frame from Matrix.
+    def remove_frame(self, frame_or_name):  # type: (typing.Union[Frame, str]) -> None
+        """Remove the given frame (or frame by name) from the matrix.
 
-        :param Frame frame: frame to remove from CAN Matrix
+        :param Frame or str frame_or_name: Frame instance or frame name
         """
-        self.frames.remove(frame)
-        self._frames_dict_id_extend = {}
+        frame = frame_or_name if isinstance(frame_or_name, Frame.Frame) else self.frame_by_name(frame_or_name)
+        if frame:
+            self.frames.remove(frame)
+            self._remove_frame_from_caches(frame)
 
     def add_signal(self, signal):  # type: (Signal) -> Signal
         """
@@ -436,18 +489,18 @@ class CanMatrix(object):
         return self.signals[len(self.signals) - 1]
 
     def remove_signal(self, signal):  # type: (Signal) -> None
-        """Remove the Frame from Matrix.
+        """Remove the Signal from Matrix.
 
-        :param Signal signal: frame to remove from CAN Matrix
+        :param Signal signal: signal to remove from CAN Matrix
         """
         self.signals.remove(signal)
 
     def delete_zero_signals(self):  # type: () -> None
         """Delete all signals with zero bit width from all Frames."""
         for frame in self.frames:
-            for signal in frame.signals:
+            for signal in list(frame.signals):
                 if 0 == signal.size:
-                    frame.signals.remove(signal)
+                    frame.del_signal(signal)
 
     def del_signal_attributes(self, unwanted_attributes):  # type: (typing.Sequence[str]) -> None
         """Delete Signal attributes from all Signals of all Frames.
@@ -484,7 +537,7 @@ class CanMatrix(object):
                 max_byte = (maxBit + 7) // 8
                 if frame.is_pdu_container:
                     max_byte *= len(frame.pdus)
-                    for pdu in self.pdus:
+                    for pdu in frame.pdus:
                         max_byte += pdu.size
                 frame.size = max_byte
 
@@ -556,24 +609,29 @@ class CanMatrix(object):
         """
         old_name = frame_or_name.name if isinstance(frame_or_name, Frame.Frame) else frame_or_name
         for frame in self.frames:
-            if old_name[-1] == '*':
+            prev_name = frame.name
+            if old_name.endswith('*'):
                 old_prefix_len = len(old_name)-1
                 if frame.name[:old_prefix_len] == old_name[:-1]:
                     frame.name = new_name + frame.name[old_prefix_len:]
-            if old_name[0] == '*':
+            if old_name.startswith('*'):
                 old_suffix_len = len(old_name)-1
                 if frame.name[-old_suffix_len:] == old_name[1:]:
                     frame.name = frame.name[:-old_suffix_len] + new_name
             elif frame.name == old_name:
                 frame.name = new_name
+            if frame.name != prev_name:
+                if self.frames_dict_name.get(prev_name) is frame:
+                    del self.frames_dict_name[prev_name]
+                self.frames_dict_name[frame.name] = frame
 
     def del_frame(self, frame_or_name):  # type: (typing.Union[Frame, str]) -> None
-        """Delete Frame from Matrix.
+        """Deprecated: use remove_frame(). Will be removed in the next major release.
 
-        :param Frame or str frame_or_name: Frame or name to delete"""
-        frame = frame_or_name if isinstance(frame_or_name, Frame.Frame) else self.frame_by_name(frame_or_name)
-        if frame:
-            self.frames.remove(frame)
+        :param Frame or str frame_or_name: Frame instance or frame name"""
+        warnings.warn("del_frame() is deprecated, use remove_frame()",
+                      DeprecationWarning, stacklevel=2)
+        return self.remove_frame(frame_or_name)
 
     def rename_signal(self, signal_or_name, new_name):  # type: (typing.Union[Signal, str], str) -> None
         """Rename Signal.
@@ -583,6 +641,7 @@ class CanMatrix(object):
         """
         old_name = signal_or_name.name if isinstance(signal_or_name, Signal.Signal) else signal_or_name
         for frame in self.frames:
+            names_before = [signal.name for signal in frame.signals]
             if old_name[-1] == '*':
                 old_prefix_len = len(old_name) - 1
                 for signal in frame.signals:
@@ -597,6 +656,14 @@ class CanMatrix(object):
                 signal_found = frame.signal_by_name(old_name)
                 if signal_found:
                     signal_found.name = new_name
+            # extended multiplexing refers to the multiplexor by its name
+            renamed = {old: signal.name for old, signal in zip(names_before, frame.signals) if old != signal.name}
+            for signal in frame.signals:
+                if signal.muxer_for_signal in renamed:
+                    signal.muxer_for_signal = renamed[signal.muxer_for_signal]
+                for condition in signal.multiplexer_conditions:
+                    if condition.parent in renamed:
+                        condition.parent = renamed[condition.parent]
 
     def del_signal(self, signal):  # type: (typing.Union[Signal, str]) -> None
         """Delete Signal from Matrix and all Frames.
@@ -605,12 +672,12 @@ class CanMatrix(object):
         if isinstance(signal, Signal.Signal):
             for frame in self.frames:
                 if signal in frame.signals:
-                    frame.signals.remove(signal)
+                    frame.del_signal(signal)
         else:
             for frame in self.frames:
                 signal_list = frame.glob_signals(signal)
                 for sig in signal_list:
-                    frame.signals.remove(sig)
+                    frame.del_signal(sig)
 
     def add_signal_receiver(self, globFrame, globSignal, ecu):  # type: (str, str, str) -> None
         """Add Receiver to all Frames and Signals by glob pattern.
@@ -742,16 +809,14 @@ class CanMatrix(object):
         """
         if not self.contains_j1939:
             return self.frame_by_id(frame_id).decode(data)
-        elif frame_id.extended:
+        else:
             frame = self.frame_by_id(frame_id)
-            if frame is None:
+            if frame is None and frame_id.extended:
                 frame = self.frame_by_pgn(frame_id.pgn)
             if frame:
                 return frame.decode(data)
             else:
                 return {}
-        else:
-            return {}
 
     def enum_attribs_to_values(self):  # type: () -> None
         for define in self.ecu_defines:

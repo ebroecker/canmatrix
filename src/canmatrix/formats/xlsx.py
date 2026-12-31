@@ -24,6 +24,7 @@
 # xls-files are the can-matrix-definitions displayed in Excel
 
 import logging
+import re
 import typing
 from builtins import *
 
@@ -117,7 +118,11 @@ def write_excel_line(worksheet, row, col, row_array, style):
 
 def dump(db, filename, **options):
     # type: (canmatrix.CanMatrix, str, **str) -> None
+    from canmatrix.formats import _validate_multiplex_export
+    _validate_multiplex_export(db, "xlsx", options)
+
     motorola_bit_format = options.get("xlsMotorolaBitFormat", "msbreverse")
+    byte_base = canmatrix.formats.xls_common.get_byte_base(options, "xlsExportByteBase")
     values_in_seperate_lines = options.get("xlsValuesInSeperateLines", True)
     additional_signal_columns = [x for x in options.get("additionalSignalAttributes", "").split(",") if x]
     additional_frame_columns = [x for x in options.get("additionalFrameAttributes", "").split(",") if x]
@@ -229,7 +234,7 @@ def dump(db, filename, **options):
         for frame in db.frames:
             if frame.is_complex_multiplexed:
                 logger.error("Export complex multiplexers is not supported - frame %s might be uncomplete", frame.name)
-            frame_hash[int(frame.arbitration_id.id)] = frame
+            frame_hash[(int(frame.arbitration_id.id), frame.arbitration_id.extended)] = frame
     else:
         frame_hash = {a.name:a for a in db.frames}
 
@@ -295,7 +300,7 @@ def dump(db, filename, **options):
                     col = write_ecu_matrix(ecu_list, sig, frame, worksheet, row, col, frame_style)
 
                     # write Value
-                    (frontRow, back_row) = canmatrix.formats.xls_common.get_signal(db, frame, sig, motorola_bit_format)
+                    (frontRow, back_row) = canmatrix.formats.xls_common.get_signal(db, frame, sig, motorola_bit_format, byte_base)
                     write_excel_line(worksheet, row, front_col, frontRow, signal_style)
                     back_row += additional_frame_info
                     for item in additional_signal_columns:
@@ -323,11 +328,11 @@ def dump(db, filename, **options):
 
                 col = head_start
                 col = write_ecu_matrix(ecu_list, sig, frame, worksheet, row, col, frame_style)
-                (frontRow, back_row) = canmatrix.formats.xls_common.get_signal(db, frame, sig, motorola_bit_format)
+                (frontRow, back_row) = canmatrix.formats.xls_common.get_signal(db, frame, sig, motorola_bit_format, byte_base)
                 write_excel_line(worksheet, row, front_col, frontRow, signal_style)
 
                 if float(sig.min) != 0 or float(sig.max) != 1.0:
-                    back_row.insert(0, str("%g..%g" % (sig.min, sig.max)))  # type: ignore
+                    back_row.insert(0, canmatrix.formats.xls_common.get_range(sig))
                 else:
                     back_row.insert(0, "")
                 back_row.insert(0, "")
@@ -354,6 +359,24 @@ def dump(db, filename, **options):
     workbook.save(filename=filename)
 
 
+def parse_value_table(value):
+    # type: (str) -> typing.Dict[int, str]
+    """Parse a value table that dump() wrote into a single cell, one "value: name" per line."""
+    value_table = {}  # type: typing.Dict[int, str]
+    number = None  # type: typing.Optional[int]
+    for line in value.split("\n"):
+        match = re.match(r"(-?\d+): (.*)", line)
+        if match:
+            number = int(match.group(1))
+            value_table[number] = match.group(2)
+        elif number is not None:
+            # name with a line break
+            value_table[number] += "\n" + line
+        else:
+            return {}
+    return value_table
+
+
 def load(file, **options):
     # type: (typing.BinaryIO, **str) -> canmatrix.CanMatrix
 
@@ -361,6 +384,7 @@ def load(file, **options):
 
     # else use this hack to read xlsx
     motorola_bit_format = options.get("xlsMotorolaBitFormat", "msbreverse")
+    byte_base = canmatrix.formats.xls_common.get_byte_base(options, "xlsImportByteBase")
     workbook = openpyxl.open(file)
     sheet = workbook._sheets[0]
     db = CanMatrix()
@@ -408,6 +432,7 @@ def load(file, **options):
             # new frame detected
         if row[column_heads.index('ID')].value != frame_id:
             # new Frame
+            signal_name = ""  # reset so the first signal of a new frame is never skipped
             frame_id = row[column_heads.index('ID')].value
             frame_name = row[column_heads.index('Frame Name')].value
             cycle_time = get_if_possible(row, 'Cycle Time [ms]', '0')
@@ -433,25 +458,25 @@ def load(file, **options):
                 if launch_type not in launch_types:
                     launch_types.append(launch_type)
 
+            try:
+                cycle_time = int(cycle_time)
+            except (TypeError, ValueError):
+                cycle_time = 0
             new_frame.cycle_time = cycle_time
 
         # new signal detected
         if get_if_possible(row, 'Signal Name') != signal_name:
             receiver = []  # type: typing.List[str]
-            start_byte = int(get_if_possible(row, 'Signal Byte No.', "0"))
+            start_byte = int(get_if_possible(row, 'Signal Byte No.', "0")) - byte_base
             start_bit = int(get_if_possible(row, 'Signal Bit No.', "0"))
             signal_name = get_if_possible(row, 'Signal Name')
             signal_comment = get_if_possible(row, 'Signal Function')
             signal_length = int(get_if_possible(row, 'Signal Length [Bit]', 0))
-            # signal_default = get_if_possible(row, 'Signal Default')
+            signal_default = get_if_possible(row, 'Signal Default')
             # signal_sna = get_if_possible(row, 'Signal Not Available')
             multiplex = None  # type: typing.Union[str, int, None]
-            if signal_comment is not None and signal_comment.startswith('Mode Signal:'):
-                multiplex = 'Multiplexor'
-                signal_comment = signal_comment[12:]
-            elif signal_comment is not None and signal_comment.startswith('Mode '):
-                mux, signal_comment = signal_comment[4:].split(':', 1)
-                multiplex = int(mux.strip())
+            if signal_comment is not None:
+                multiplex, signal_comment = canmatrix.formats.xls_common.split_multiplex_comment(signal_comment)
 
             signal_byte_order = get_if_possible(row, 'Byteorder')
             if signal_byte_order is not None:
@@ -473,7 +498,7 @@ def load(file, **options):
                         if 'r' in ecu_sender_receiver:
                             receiver.append(ecu_name)
                 new_signal = Signal(signal_name,
-                                              start_bit=(start_byte - 1) * 8 + start_bit,
+                                              start_bit=start_byte * 8 + start_bit,
                                               size=signal_length,
                                               is_little_endian=is_little_endian,
                                               is_signed=is_signed,
@@ -483,16 +508,18 @@ def load(file, **options):
                     # motorola
                     if motorola_bit_format == "msb":
                         new_signal.set_startbit(
-                            (start_byte - 1) * 8 + start_bit, bitNumbering=1)
+                            start_byte * 8 + start_bit, bitNumbering=1)
                     elif motorola_bit_format == "msbreverse":
-                        new_signal.set_startbit((start_byte - 1) * 8 + start_bit)
+                        new_signal.set_startbit(start_byte * 8 + start_bit)
                     else:  # motorola_bit_format == "lsb"
                         new_signal.set_startbit(
-                            (start_byte - 1) * 8 + start_bit,
+                            start_byte * 8 + start_bit,
                             bitNumbering=1,
                             startLittle=True
                         )
                                     
+                canmatrix.formats.xls_common.set_initial_value(new_signal, signal_default)
+
                 if signal_name is not None:
                     new_frame.add_signal(new_signal)
                     new_signal.add_comment(signal_comment)
@@ -500,6 +527,11 @@ def load(file, **options):
         value = get_if_possible(row, 'Value')
         if value is not None:
             value = str(value)
+            value_table = parse_value_table(value)
+            if value_table:
+                for number, name in value_table.items():
+                    new_signal.add_values(number, name)
+                value = None
         value_name = get_if_possible(row, 'Name / Phys. Range')
 
         if value_name == 0 or value_name is None:
@@ -512,12 +544,13 @@ def load(file, **options):
         factor = get_if_possible(row, 'Function / Increment Unit')
         if factor is not None:
             factor = factor.strip()
-            if " " in factor and factor[0].isdigit():
+            if " " in factor and factor.lstrip("-")[:1].isdigit():
                 (factor, unit) = factor.split(" ", 1)
                 factor = factor.strip()
-                unit = unit.strip()
+                # "2 -" is a factor without unit, "2  -" is the unit "-"
+                unit = "" if unit == "-" else unit.strip()
                 new_signal.unit = unit
-                new_signal.factor = float(factor)
+                new_signal.factor = new_signal.float_factory(factor)
             else:
                 unit = factor.strip()
                 new_signal.unit = unit
@@ -526,9 +559,8 @@ def load(file, **options):
         if ".." in test:
             (mini, maxi) = test.strip().split("..", 2)
             try:
-                new_signal.offset = new_signal.float_factory(mini)
-                new_signal.min = new_signal.float_factory(mini)
-                new_signal.max = new_signal.float_factory(maxi)
+                canmatrix.formats.xls_common.set_range(
+                    new_signal, new_signal.float_factory(mini), new_signal.float_factory(maxi), column_heads)
             except ValueError:
                 new_signal.offset = 0
                 new_signal.min = None

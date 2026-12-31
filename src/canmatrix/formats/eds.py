@@ -16,22 +16,36 @@ from canmatrix.ArbitrationId import ArbitrationId
 logger = logging.getLogger(__name__)
 
 
-datatype_mapping = {0x1: ["boolean", 1], 
-                    0x2: ["INTEGER8", 0x2],
-                    0x3 : ["INTEGER16", 16],
-                    0x4 : ["INTEGER32", 32],
-                    0x5: ["UNSIGNED8" , 8],
-                    0x6: ["UNSIGNED16" , 16],
-                    0x7: ["UNSIGNED32" , 32],
-                    0x8: ["REAL32" , 32],
-                    0x9: ["VISIBLE_STRING", 0], 
-                    0xA: ["OCTET_STRING" , 0],
-                    0xB: ["UNICODE_STRING" , 0],
-                    0xF: ["DOMAIN" , 0],
-                    0x11: ["REAL64" , 64],
-                    0x15: ["INTEGER64" , 64],
+# name and size in bits, size 0: not a number, ignored in SDOs
+datatype_mapping = {0x1: ["BOOLEAN", 1],
+                    0x2: ["INTEGER8", 8],
+                    0x3: ["INTEGER16", 16],
+                    0x4: ["INTEGER32", 32],
+                    0x5: ["UNSIGNED8", 8],
+                    0x6: ["UNSIGNED16", 16],
+                    0x7: ["UNSIGNED32", 32],
+                    0x8: ["REAL32", 32],
+                    0x9: ["VISIBLE_STRING", 0],
+                    0xA: ["OCTET_STRING", 0],
+                    0xB: ["UNICODE_STRING", 0],
+                    0xC: ["TIME_OF_DAY", 0],
+                    0xD: ["TIME_DIFFERENCE", 0],
+                    0xF: ["DOMAIN", 0],
+                    0x10: ["INTEGER24", 24],
+                    0x11: ["REAL64", 64],
+                    0x12: ["INTEGER40", 40],
+                    0x13: ["INTEGER48", 48],
+                    0x14: ["INTEGER56", 56],
+                    0x15: ["INTEGER64", 64],
+                    0x16: ["UNSIGNED24", 24],
+                    0x18: ["UNSIGNED40", 40],
+                    0x19: ["UNSIGNED48", 48],
+                    0x1A: ["UNSIGNED56", 56],
                     0x1B: ["UNSIGNED64", 64],
                     }
+
+# reserved or invalid data types, handled like the types without a size
+unknown_datatype = ["UNKNOWN", 0]
 
 cmd_values = {  1: 'switch to state "Operational"',
                 2 : 'switch to state "Stop"',
@@ -45,10 +59,20 @@ def name_cleanup(in_str):
     return rets_str
 
 def get_bit_length(data_type_code):
-    return  datatype_mapping[data_type_code][1]
+    return  datatype_mapping.get(data_type_code, unknown_datatype)[1]
 def get_data_type_name(data_type_code):
-    return  datatype_mapping[data_type_code][0]
+    return  datatype_mapping.get(data_type_code, unknown_datatype)[0]
     
+def create_signal(name, data_type_code, **kwargs):  # type: (str, int, **typing.Any) -> Signal
+    """Create a signal with the sign and the float type of the CANopen data type."""
+    datatype_name = get_data_type_name(data_type_code)
+    return Signal(
+        name=name,
+        is_signed=datatype_name.startswith(("INTEGER", "REAL")),
+        is_float=datatype_name.startswith("REAL"),
+        **kwargs
+    )
+
 def format_index(index, subindex):
     return f"Index: 0x{index:04X}{subindex:02X}"
 
@@ -62,7 +86,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
     signal_group_counter = 1
 
     node_name = od.device_information.product_name
-    if len(node_name) == 0:
+    if not node_name:
         node_name = "DUMMY"
     plc_name = "PLC"
     if generic is True:
@@ -131,10 +155,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
             if size == 0:
                 logger.info("Ignoring " + signal_name + " size 0")
                 continue
-            new_sig = Signal(name=signal_name, size=size, start_bit=32, receivers=[plc_name])
-            datatype_name = get_data_type_name(obj.data_type)
-            if "UNSIGNED" in datatype_name:
-                new_sig.is_signed = False
+            new_sig = create_signal(signal_name, obj.data_type, size=size, start_bit=32, receivers=[plc_name])
             new_sig.mux_val = combined_value
             new_sig.mux_val_grp.append([ combined_value, combined_value])
             new_sig.muxer_for_signal = "IDX"
@@ -154,10 +175,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
                     logger.info("Ignoring " + signal_name + " size 0")
                     continue
 
-                new_sig = Signal(name=signal_name, size=size, start_bit=32, receivers=[plc_name])
-                datatype_name = get_data_type_name(subobj.data_type)
-                if "UNSIGNED" in datatype_name:
-                    new_sig.is_signed = False
+                new_sig = create_signal(signal_name, subobj.data_type, size=size, start_bit=32, receivers=[plc_name])
                 new_sig.mux_val = combined_value
                 new_sig.mux_val_grp.append([ combined_value, combined_value])
                 new_sig.muxer_for_signal = "IDX"
@@ -181,10 +199,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
                     logger.info("Ignoring " + signal_name + " size 0")
                     continue
 
-                new_sig = Signal(name=signal_name, size=size, start_bit=32, receivers=[plc_name])
-                datatype_name = get_data_type_name(subobj.data_type)
-                if "UNSIGNED" in datatype_name:
-                    new_sig.is_signed = False
+                new_sig = create_signal(signal_name, subobj.data_type, size=size, start_bit=32, receivers=[plc_name])
                 new_sig.mux_val = combined_value
                 new_sig.mux_val_grp.append([ combined_value, combined_value])
                 new_sig.muxer_for_signal = "IDX"
@@ -211,17 +226,22 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
             if not cob_id_entry or cob_id_entry.default is None:
             # print(f"  Warning: No valid COB-ID found for {pdo_type} PDO at index 0x{comm_index:04X}. Skipping.")
                 continue
-            cob_id = cob_id_entry.default & 0x7FF
+            # bit 29 marks a 29 bit identifier
+            extended = bool(cob_id_entry.default & 0x20000000)
+            cob_id = cob_id_entry.default & (0x1FFFFFFF if extended else 0x7FF)
             pdo_name = name_cleanup(od[comm_index].name)
             frame = Frame(name=pdo_name, transmitters=rx_tx_config["transmitter"])
             frame_id = cob_id
-            frame.arbitration_id = ArbitrationId(id=frame_id)
+            frame.arbitration_id = ArbitrationId(id=frame_id, extended=extended)
             db.add_frame(frame)
             mapping_param = od.get(map_index)
             if not mapping_param:
     #            print(f"  Warning: No mapping parameter found for {pdo_type} PDO at index 0x{map_index:04X}.")
                 continue
             num_entries = mapping_param[0].default if 0 in mapping_param else 0
+            if num_entries is None:
+                # the default value is optional, use all entries of the mapping
+                num_entries = max(mapping_param)
             current_bit_start = 0
             for subindex in range(1, num_entries + 1):
                 mapping_entry = mapping_param.get(subindex)
@@ -234,28 +254,25 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
                 obj_index = (mapping_value >> 16) & 0xFFFF
                 obj_subindex = (mapping_value >> 8) & 0xFF
                 bit_length = mapping_value & 0xFF
+                start_bit = current_bit_start
+                current_bit_start += bit_length
+                frame.size = math.ceil(current_bit_start / 8)
 
                 # Fetch the mapped object
                 mapped_obj = od.get_variable(obj_index, obj_subindex)
                 if not mapped_obj:
                     #print(f"  Warning: Could not find object at Index: 0x{obj_index:04X}, Subindex: {obj_subindex}.")
-                    current_bit_start += bit_length
                     continue
                 signal_name = name_cleanup(mapped_obj.name)
-                new_sig = Signal(signal_name, size=bit_length, start_bit=current_bit_start)
-                datatype_name = get_data_type_name(mapped_obj.data_type)
-                if "UNSIGNED" in datatype_name:
-                    new_sig.is_signed = False
-                new_sig.factor = mapped_obj.factor
+                new_sig = create_signal(signal_name, mapped_obj.data_type, size=bit_length, start_bit=start_bit,
+                                        factor=mapped_obj.factor)
+                # LowLimit and HighLimit are raw values
                 if mapped_obj.min is not None:
-                    new_sig.min = mapped_obj.min
-                    new_sig.offset = mapped_obj.min
+                    new_sig.min = new_sig.raw2phys(mapped_obj.min)
                 if mapped_obj.max is not None:
-                    new_sig.max = mapped_obj.max
+                    new_sig.max = new_sig.raw2phys(mapped_obj.max)
                 new_sig.receivers = rx_tx_config["receiver"]
                 frame.add_signal(new_sig)
-                current_bit_start += bit_length
-                frame.size =  math.ceil(current_bit_start/8)
 
     db.update_ecu_list()   
     for ecu in db.ecus:

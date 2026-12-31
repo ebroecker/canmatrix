@@ -110,7 +110,8 @@ def test_decode_with_dbc_multiplex():
     assert decoded2["muxSig9"].raw_value == 0x20
 
 
-def test_decode_complex_multiplexed():
+@pytest.mark.parametrize("export_type", [None, "json", "yaml"])
+def test_decode_complex_multiplexed(export_type):
     dbc = io.BytesIO(textwrap.dedent(u'''\
     BO_ 2024 OBD2: 8 Vector__XXX
     SG_ ParameterID_Service01 m1M : 23|8@0+ (1,0) [0|0] "" Vector__XXX
@@ -124,9 +125,17 @@ def test_decode_complex_multiplexed():
     ''').encode('utf-8'))
     matrix = canmatrix.formats.dbc.load(dbc, dbcImportEncoding="utf8")
 
+    if export_type is not None:
+        if export_type == "yaml":
+            pytest.importorskip("yaml")
+        exported = io.BytesIO()
+        canmatrix.formats.dump(matrix, exported, export_type, **{export_type + "ExportAll": True})
+        matrix = canmatrix.formats.loads_flat(exported.getvalue(), export_type)
+
     decoded = matrix.decode(ArbitrationId(2024),bytearray([0x03,0x41,0x0d,0x00,0xaa,0xaa,0xaa,0xaa]))
     assert decoded["Vehicle_speed"].raw_value == 0
     assert "MAF_air_flow_rate" not in decoded
+    assert matrix.frames[0].signal_by_name("ParameterID_Service01").mux_val == 1
 
 
 def test_decode_pdu_container():
@@ -275,3 +284,41 @@ def test_decoding_between_multiplexed_and_container_pdu():
     decoded = new_frame.decode(data)
     assert decoded["s11"].raw_value == 125
     assert decoded["s12"].raw_value == 200
+
+
+@pytest.mark.parametrize("is_little_endian", [True, False])
+@pytest.mark.parametrize("data, expected", [
+    # both PDUs complete
+    ([0, 0, 1, 4, 10, 11, 0, 5, 0, 0, 2, 4, 20, 21, 0, 6],
+     [{"first": 10, "second": 11, "wide": 5}, {"first": 20, "second": 21, "wide": 6}]),
+    # the first PDU ends after two bytes, the second PDU follows directly
+    ([0, 0, 1, 2, 10, 11, 0, 0, 2, 4, 20, 21, 0, 6, 0, 0],
+     [{"first": 10, "second": 11}, {"first": 20, "second": 21, "wide": 6}]),
+    # the first PDU ends inside of the last signal
+    ([0, 0, 1, 3, 10, 11, 1, 0, 0, 2, 4, 20, 21, 0, 6, 0],
+     [{"first": 10, "second": 11}, {"first": 20, "second": 21, "wide": 6}]),
+    # an empty PDU
+    ([0, 0, 1, 0, 0, 0, 2, 4, 20, 21, 0, 6, 0, 0, 0, 0],
+     [{}, {"first": 20, "second": 21, "wide": 6}]),
+    # the length of the second PDU is larger than the rest of the frame
+    ([0, 0, 1, 4, 10, 11, 0, 5, 0, 0, 2, 8, 20, 21, 0, 6],
+     [{"first": 10, "second": 11, "wide": 5}, {"first": 20, "second": 21, "wide": 6}]),
+])
+def test_decode_container_with_other_pdu_lengths(is_little_endian, data, expected):
+    frame = Frame(name="container", size=16)
+    frame.add_signal(Signal("Header_ID", start_bit=0, size=24, is_signed=False, is_little_endian=False))
+    frame.add_signal(Signal("Header_DLC", start_bit=24, size=8, is_signed=False, is_little_endian=False))
+    for pdu_id in (1, 2):
+        pdu = Pdu(name="pdu{}".format(pdu_id), id=pdu_id, size=4)
+        pdu.add_signal(Signal("first", start_bit=0, size=8, is_signed=False, is_little_endian=is_little_endian))
+        pdu.add_signal(Signal("second", start_bit=8, size=8, is_signed=False, is_little_endian=is_little_endian))
+        pdu.add_signal(Signal("wide", start_bit=16, size=16, is_signed=False, is_little_endian=is_little_endian))
+        frame.add_pdu(pdu)
+
+    if is_little_endian:
+        expected = [{name: value << 8 if name == "wide" else value for name, value in pdu.items()} for pdu in expected]
+
+    pdus = [pdu for pdu in frame.decode(bytearray(data))["pdus"] if pdu is not None]
+    values = [{name: signal.raw_value for name, signal in pdu["pdu{}".format(number)].items()}
+              for number, pdu in enumerate(pdus, 1)]
+    assert values == expected

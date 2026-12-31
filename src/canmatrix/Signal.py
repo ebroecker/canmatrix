@@ -38,6 +38,84 @@ from canmatrix.FloatFactory import FloatFactory
 
 logger = logging.getLogger(__name__)
 
+
+def _normalize_multiplexer_ranges(value_ranges):
+    normalized = []
+    for value_range in value_ranges:
+        if len(value_range) != 2:
+            raise ValueError("A multiplexer value range needs exactly two bounds")
+        minimum, maximum = (int(bound) for bound in value_range)
+        if minimum > maximum:
+            raise ValueError("Invalid multiplexer value range {}-{}".format(minimum, maximum))
+        normalized.append([minimum, maximum])
+    return normalized
+
+
+@attr.s(eq=False)
+class MultiplexerCondition(object):
+    """One parent selector and the raw values which activate a signal."""
+
+    parent = attr.ib(default="")  # type: str
+    value_ranges = attr.ib(converter=_normalize_multiplexer_ranges, factory=list)
+
+    def matches(self, raw_value):
+        if raw_value is None:
+            return False
+        return any(minimum <= raw_value <= maximum for minimum, maximum in self.value_ranges)
+
+    def to_dict(self):
+        return {
+            "parent": self.parent,
+            "value_ranges": copy_ranges(self.value_ranges),
+        }
+
+
+def copy_ranges(value_ranges):
+    return [[minimum, maximum] for minimum, maximum in value_ranges]
+
+
+def _normalize_multiplexer_conditions(conditions):
+    normalized = []
+    for condition in conditions:
+        if isinstance(condition, MultiplexerCondition):
+            normalized.append(condition)
+        elif isinstance(condition, dict):
+            normalized.append(MultiplexerCondition(
+                condition["parent"], condition["value_ranges"]))
+        else:
+            parent, value_ranges = condition
+            normalized.append(MultiplexerCondition(parent, value_ranges))
+    return normalized
+
+
+def _get_float(value):
+    # type: (typing.Any) -> canmatrix.types.PhysicalValue
+    """Named wrapper around FloatFactory.get_float for use as attrs converter.
+
+    mypy does not accept classmethod references as attrs converters (#315).
+    """
+    return FloatFactory.get_float(value)
+
+
+def _convert_factor(value):
+    # type: (typing.Any) -> canmatrix.types.PhysicalValue
+    """Named attrs converter for Signal.factor: 0 is replaced by 1.0 (#315)."""
+    converted = FloatFactory.get_float(value)
+    return converted if converted != 0 else FloatFactory.get_float(1.0)
+
+
+def _convert_initial_value(value):
+    # type: (typing.Any) -> canmatrix.types.PhysicalValue
+    """Named attrs converter for Signal.initial_value (#315)."""
+    return FloatFactory.get_float(value) if value is not None else 0.0
+
+
+def _convert_optional_float(value):
+    # type: (typing.Any) -> canmatrix.types.OptionalPhysicalValue
+    """Named attrs converter for Signal.min/Signal.max: None passes through (#315)."""
+    return FloatFactory.get_float(value) if value is not None else value
+
+
 @attr.s(eq=False)
 class Signal(object):
     """
@@ -64,14 +142,8 @@ class Signal(object):
     size = attr.ib(default=0)  # type: int
     is_little_endian = attr.ib(default=True)  # type: bool
     is_signed = attr.ib(default=True)  # type: bool
-    offset = attr.ib(converter=float_factory)  # type: canmatrix.types.PhysicalValue
-    factor = attr.ib(
-        converter=lambda value, float_factory=float_factory: (
-            float_factory(value)
-            if float_factory(value) != 0
-            else float_factory(1.0)
-        )
-    )  # type: canmatrix.types.PhysicalValue
+    offset = attr.ib(converter=_get_float)  # type: canmatrix.types.PhysicalValue
+    factor = attr.ib(converter=_convert_factor)  # type: canmatrix.types.PhysicalValue
 
     unit = attr.ib(default="")  # type: str
     receivers = attr.ib(factory=list)  # type: typing.MutableSequence[str]
@@ -88,27 +160,19 @@ class Signal(object):
     values = attr.ib(converter=normalize_value_table, factory=dict)  # type: typing.MutableMapping[int, str]
     mux_val_grp = attr.ib(factory=list)  # type: typing.MutableSequence[list]
     muxer_for_signal = attr.ib(default=None)  # type: typing.Optional[str]
+    multiplexer_conditions = attr.ib(
+        converter=_normalize_multiplexer_conditions,
+        factory=list,
+    )  # type: typing.MutableSequence[MultiplexerCondition]
 
     # offset = attr.ib(converter=float_factory, default=0.0)  # type: float # ??
     calc_min_for_none = attr.ib(default=True)  # type: bool
     calc_max_for_none = attr.ib(default=True)  # type: bool
 
     cycle_time = attr.ib(default=0)  # type: int
-    initial_value = attr.ib(
-        converter=lambda value, float_factory=float_factory: (
-            float_factory(value)
-            if value is not None
-            else 0.0
-        )
-    )  # type: canmatrix.types.PhysicalValue
+    initial_value = attr.ib(converter=_convert_initial_value)  # type: canmatrix.types.PhysicalValue
     scale_ranges = attr.ib(factory=list)
-    min = attr.ib(
-        converter=lambda value, float_factory=float_factory: (
-            float_factory(value)
-            if value is not None
-            else value
-        )
-    )  # type: typing.Union[int, decimal.Decimal, None]
+    min = attr.ib(converter=_convert_optional_float)  # type: canmatrix.types.OptionalPhysicalValue
 
     short_name = attr.ib(default="")  # type: str
 
@@ -134,13 +198,7 @@ class Signal(object):
     def set_default_min(self):  # type: () -> canmatrix.types.OptionalPhysicalValue
         return self.set_min()
 
-    max = attr.ib(
-        converter=lambda value, float_factory=float_factory: (
-            float_factory(value)
-            if value is not None
-            else value
-        )
-    )  # type: canmatrix.types.OptionalPhysicalValue
+    max = attr.ib(converter=_convert_optional_float)  # type: canmatrix.types.OptionalPhysicalValue
     @max.default
     def set_default_max(self):
         return self.set_max()
@@ -169,15 +227,57 @@ class Signal(object):
             ret_multiplex = value
         return ret_multiplex
 
-    def multiplexer_value_in_range(self, mux_value):
+    def get_multiplexer_conditions(self):
+        """Prefer explicit conditions; derive one from legacy single-parent fields."""
+        if self.multiplexer_conditions:
+            self.multiplexer_conditions = _normalize_multiplexer_conditions(
+                self.multiplexer_conditions)
+            return self.multiplexer_conditions
+        if self.muxer_for_signal is not None:
+            value_ranges = copy_ranges(self.mux_val_grp)
+            if not value_ranges and self.mux_val is not None:
+                value_ranges = [[self.mux_val, self.mux_val]]
+            return [MultiplexerCondition(self.muxer_for_signal, value_ranges)]
+        return []
+
+    def add_multiplexer_condition(self, parent, value_ranges):
+        """Add an AND condition; ranges for the same parent are alternatives."""
+        condition = MultiplexerCondition(parent, value_ranges)
+        for existing in self.multiplexer_conditions:
+            if existing.parent == condition.parent:
+                existing.value_ranges.extend(condition.value_ranges)
+                existing.value_ranges = _normalize_multiplexer_ranges(existing.value_ranges)
+                condition = existing
+                break
+        else:
+            self.multiplexer_conditions.append(condition)
+
+        if len(self.multiplexer_conditions) == 1:
+            self.muxer_for_signal = condition.parent
+            self.mux_val_grp = copy_ranges(condition.value_ranges)
+        else:
+            self.muxer_for_signal = None
+            self.mux_val_grp = []
+            self.mux_val = None
+        return condition
+
+    def multiplexer_value_in_range(self, mux_value, parent=None):
+        conditions = self.get_multiplexer_conditions()
+        if conditions:
+            if parent is not None:
+                return any(
+                    condition.parent == parent and condition.matches(mux_value)
+                    for condition in conditions
+                )
+            if len(conditions) > 1:
+                raise ValueError("A parent is required for multi-parent multiplexer conditions")
+            return conditions[0].matches(mux_value)
         if len(self.mux_val_grp) > 0 and mux_value is not None:
             for mux_min, mux_max in self.mux_val_grp:
                 if mux_value >= mux_min and mux_value <= mux_max:
                     return True
-            else:
-                return False
-        else:
-            return mux_value == self.mux_val
+            return False
+        return mux_value == self.mux_val
 
     def attribute(self, attributeName, db=None, default=None):
         # type: (str, CanMatrix, typing.Any) -> typing.Any
@@ -279,7 +379,7 @@ class Signal(object):
         if startLittle is True and self.is_little_endian is False:
             start_bit = start_bit + 1 - self.size
         if start_bit < 0:
-            raise StartbitLowerZero(
+            raise canmatrix.exceptions.StartbitLowerZero(
                 "wrong start_bit found Signal: %s Startbit: %d" % (self.name, start_bit)
             )
         self.start_bit = start_bit
@@ -331,7 +431,8 @@ class Signal(object):
 
     def calc_min(self):  # type: () -> canmatrix.types.PhysicalValue
         """Compute minimal physical Signal value based on offset and factor and `calculate_raw_range`."""
-        rawMin = self.calculate_raw_range()[0]
+        # a negative factor maps the largest raw value to the smallest physical value
+        rawMin = self.calculate_raw_range()[1 if self.factor < 0 else 0]
 
         return self.offset + (self.float_factory(rawMin) * self.factor)
 
@@ -350,7 +451,7 @@ class Signal(object):
 
     def calc_max(self):  # type: () -> canmatrix.types.PhysicalValue
         """Compute maximal physical Signal value based on offset, factor and `calculate_raw_range`."""
-        rawMax = self.calculate_raw_range()[1]
+        rawMax = self.calculate_raw_range()[0 if self.factor < 0 else 1]
 
         return self.offset + (self.float_factory(rawMax) * self.factor)
 

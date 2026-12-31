@@ -1,9 +1,24 @@
 # -*- coding: utf-8 -*-
 
+import copy
 import typing
 from builtins import *
 
 import canmatrix
+
+
+def _add_ecus(target, source, attributes):
+    # type: (typing.Any, typing.Any, typing.Sequence[str]) -> typing.Any
+    # Frames and signals belong to their matrix, so the ecus of others with the same name are added to a copy.
+    merged = target
+    for attribute in attributes:
+        ecus = list(getattr(target, attribute))
+        ecus += [ecu for ecu in getattr(source, attribute) if ecu not in ecus]
+        if ecus != getattr(target, attribute):
+            if merged is target:
+                merged = copy.copy(target)
+            setattr(merged, attribute, ecus)
+    return merged
 
 
 class CanCluster(dict):
@@ -27,10 +42,7 @@ class CanCluster(dict):
                     frames.append(frame)
                 else:
                     index = frame_names.index(frame.name)
-                    for transmitter in frame.transmitters:
-                        frames[index].add_transmitter(transmitter)
-                    for receiver in frame.receivers:
-                        frames[index].add_receiver(receiver)
+                    frames[index] = _add_ecus(frames[index], frame, ("transmitters", "receivers"))
         self._frames = frames
         return frames
 
@@ -45,8 +57,7 @@ class CanCluster(dict):
                         signals.append(signal)
                     else:
                         index = signal_names.index(signal.name)
-                        for receiver in signal.receivers:
-                            signals[index].add_receiver(receiver)
+                        signals[index] = _add_ecus(signals[index], signal, ("receivers",))
         self._signals = signals
         return signals
 

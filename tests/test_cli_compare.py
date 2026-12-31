@@ -4,6 +4,7 @@ import tempfile
 
 import pytest
 
+import canmatrix.compare
 import canmatrix.formats
 from canmatrix.utils import arbitration_id_converter
 from canmatrix._canmatrix import CanMatrix
@@ -83,6 +84,22 @@ def test_frames(tmpdir, run):
     for line in result.outlines:
         assert line.startswith("Frames")
 
+def test_float_and_fd_flags(tmp_path, run):
+    one = tmp_path / "one.dbc"
+    two = tmp_path / "two.dbc"
+    for path, is_fd, is_float in ((one, False, False), (two, True, True)):
+        db = canmatrix.CanMatrix()
+        frame = canmatrix.Frame("frame", arbitration_id=canmatrix.ArbitrationId(1), size=8, is_fd=is_fd)
+        frame.add_signal(canmatrix.Signal("signal", size=32, is_float=is_float, min=0, max=1))
+        db.add_frame(frame)
+        canmatrix.formats.dumpp({"": db}, str(path))
+
+    output = run(str(one), str(two)).stdout.str()
+
+    assert "fd-Flag: 0" in output
+    assert "float changed" in output
+
+
 def test_attributes(tmpdir, run):
     (inputFile1, inputFile2) = create_dbc()
 
@@ -108,4 +125,52 @@ def test_comments(tmpdir, run):
     assert len(reference.errlines) + len(reference.outlines) < len(result.errlines) + len(result.outlines)
     assert "comment:" not in "".join(reference.outlines)
     assert "comment:" in "".join(result.outlines)
+    assert "my Signal Comment" in "".join(result.outlines)
 
+
+@pytest.mark.parametrize("old, new", [(None, "new"), ("old", None)])
+def test_added_and_removed_signal_comment(old, new):
+    result = canmatrix.compare.compare_signal(Signal("s", comment=old), Signal("s", comment=new))
+    changes = [child.changes for child in result.children if child.type == "comment"]
+    assert changes == [[old or "", new or ""]]
+
+
+def _changes(result, name):
+    return [child.changes for child in result.children if child.type == name]
+
+
+def test_changed_cycle_times():
+    old, new = Frame("f", cycle_time=10), Frame("f", cycle_time=100)
+    result = canmatrix.compare.compare_frame(old, new)
+    assert _changes(result, "cycle time") == [[10, 100]]
+    assert _changes(canmatrix.compare.compare_frame(old, old), "cycle time") == []
+
+    result = canmatrix.compare.compare_signal(Signal("s", cycle_time=20), Signal("s"))
+    assert _changes(result, "cycle time") == [[20, 0]]
+
+
+def test_changed_cycle_time_in_output(tmpdir, run):
+    files = []
+    for cycle_time in (10, 100):
+        db = canmatrix.CanMatrix()
+        db.add_frame(Frame("f", arbitration_id=1, size=8, cycle_time=cycle_time))
+        files.append(str(tmpdir.join("{}.kcd".format(cycle_time))))
+        canmatrix.formats.dumpp({"": db}, files[-1])
+    output = "".join(run(*files).outlines)
+    assert "cycle time changed" in output
+    assert "old: 10 new: 100" in output
+
+
+def test_changed_multiplexer_values():
+    def signal(*value_ranges):
+        result = Signal("s", multiplex=1)
+        result.add_multiplexer_condition("Mode", value_ranges)
+        return result
+
+    result = canmatrix.compare.compare_signal(signal([1, 1], [3, 5]), signal([1, 1], [3, 7]))
+    assert _changes(result, "multiplexer condition") == [["Mode 1, 3-5", "Mode 1, 3-7"]]
+
+    # the order does not matter, and simple multiplexing has no name of the multiplexor in some formats
+    for other in (signal([3, 5], [1, 1]), Signal("s", multiplex=1)):
+        result = canmatrix.compare.compare_signal(signal([1, 1], [3, 5]), other)
+        assert _changes(result, "multiplexer condition") == []

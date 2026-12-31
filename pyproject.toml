@@ -65,6 +65,7 @@ repository = "https://github.com/ebroecker/canmatrix"
 
 [project.optional-dependencies]
 arxml = ["lxml"]
+ccl = ["jinja2>=3"]
 csv = []
 dbc = []
 dbf = []

@@ -32,12 +32,13 @@ import re
 import typing
 from builtins import *
 
-# import canmatrix
+import canmatrix.utils
 from canmatrix.Frame import Frame
 from canmatrix.Signal import Signal
 from canmatrix._canmatrix import CanMatrix
 from canmatrix.Ecu import Ecu
 from canmatrix.ArbitrationId import ArbitrationId
+from canmatrix.Define import Define
 from canmatrix.FloatFactory import FloatFactory
 
 logger = logging.getLogger(__name__)
@@ -50,13 +51,20 @@ logger = logging.getLogger(__name__)
 def decode_define(line):  # type: (str) -> typing.Tuple[str, str, str]
     (define, value_type, value) = line.split(',', 2)
     value_type = value_type.strip()
-    if value_type == "INT" or value_type == "HEX":
-        (Min, Max, default) = value.split(',', 2)
+    if value_type in ("INT", "HEX", "FLOAT"):
+        # BUSMASTER writes the default before min and max
+        (default, Min, Max) = value.split(',', 2)
         my_def = value_type + ' ' + Min.strip() + ' ' + Max.strip()
         default = default.strip()
     elif value_type == "ENUM":
-        (enums, default) = value.rsplit(',', 1)
-        my_def = value_type + "  " + enums[1:]
+        enums = re.findall(r'"[^"]*"', value)
+        if value.endswith('"'):
+            # BUSMASTER writes the default before the values
+            default = enums.pop(0)
+        else:
+            # canmatrix <= 1.3.2 wrote the default last and without quotes
+            default = value.rsplit(',', 1)[1]
+        my_def = value_type + "  " + ','.join(enums)
     elif value_type == "STRING":
         my_def = value_type
         default = value
@@ -64,6 +72,59 @@ def decode_define(line):  # type: (str) -> typing.Tuple[str, str, str]
         logger.debug(line)
 
     return define[1:-1], my_def, default
+
+
+def encode_define(name, define):  # type: (str, Define) -> str
+    default_val = define.defaultValue
+    if default_val is None:
+        default_val = "0"
+    if define.type in ("INT", "HEX", "FLOAT"):
+        (min_val, max_val) = define.definition.split()[1:3]
+        return '"%s",%s,%s,%s,%s\n' % (name, define.type, default_val, min_val, max_val)
+    if define.type == "ENUM":
+        values = ','.join('"%s"' % value for value in define.values)
+        return '"%s",ENUM,"%s",%s\n' % (name, define.defaultValue or "", values)
+    if define.type != "STRING":
+        logger.warning("dbf export of attribute type %s not supported; replaced by STRING", define.definition)
+    return '"%s",STRING,%s\n' % (name, define.defaultValue or "")
+
+
+def decode_comment(text):  # type: (str) -> str
+    # remove only the surrounding quotes and the semicolon, the comment can end with these characters too
+    match = re.match(r'\s*"(.*)"\s*;?$', text)
+    return match.group(1) if match else text.strip('";')
+
+
+def _arbitration_id(frame_id, frame_format):  # type: (str, typing.Optional[str]) -> ArbitrationId
+    # dbf writes the plain id and marks extended frames with frame format 'X'
+    compound_id = int(frame_id)
+    if frame_format is not None and frame_format.strip() == 'X':
+        compound_id |= ArbitrationId.compound_extended_mask
+    return ArbitrationId.from_compound_integer(compound_id)
+
+
+def _frame_format(frame):  # type: (Frame) -> str
+    return 'X' if frame.arbitration_id.extended else 'S'
+
+
+def set_initial_value(signal, start_value):
+    # type: (Signal, typing.Any) -> None
+    try:
+        signal.initial_value = signal.float_factory(start_value) * signal.factor + signal.offset
+    except (ArithmeticError, TypeError, ValueError):
+        # the attribute can be missing, empty or no number
+        pass
+
+
+def _format_number(number, rel_tol=0):  # type: (float, float) -> str
+    # shortest spelling that reads back as number (within rel_tol), e.g. 4294967295 and not 4.29497e+09;
+    # '{:.17g}' always round-trips a float
+    for fmt in ('{:g}', '{:.15g}'):
+        text = fmt.format(number)
+        if math.isclose(float(text), number, rel_tol=rel_tol, abs_tol=0):
+            return text
+    return '{:.17g}'.format(number)
+
 
 
 def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatrix
@@ -81,9 +142,10 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                     "[END_DESC_SIG]") or line.startswith("[END_DESC]"):
                 mode = ''
             else:
-                (bo_id, tem_s, signal_name, comment) = line.split(' ', 3)
-                comment = comment.replace('"', '').replace(';', '')
-                db.frame_by_id(ArbitrationId.from_compound_integer(int(bo_id))).signal_by_name(
+                # the name can contain spaces, the comment starts with a quote
+                (bo_id, tem_s, signal_name, comment) = re.match(r'(\S+) (\S+) ([^"]+) (.*)', line).groups()
+                comment = decode_comment(comment)
+                db.frame_by_id(_arbitration_id(bo_id, tem_s)).signal_by_name(
                     signal_name).add_comment(comment)
 
         if mode == 'BUDescription':
@@ -92,7 +154,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 mode = ''
             else:
                 (bu_name, comment) = line.split(' ', 1)
-                comment = comment.replace('"', '').replace(';', '')
+                comment = decode_comment(comment)
                 db.ecu_by_name(bu_name).add_comment(comment)
 
         if mode == 'FrameDescription':
@@ -101,8 +163,8 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 mode = ''
             else:
                 (bo_id, tem_s, comment) = line.split(' ', 2)
-                comment = comment.replace('"', '').replace(';', '')
-                frame = db.frame_by_id(ArbitrationId.from_compound_integer(int(bo_id)))
+                comment = decode_comment(comment)
+                frame = db.frame_by_id(_arbitration_id(bo_id, tem_s))
                 if frame:
                     frame.add_comment(comment)
 
@@ -111,8 +173,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 mode = ''
             else:
                 (bo_id, tem_s, attrib, value) = line.split(',', 3)
-                db.frame_by_id(ArbitrationId.from_compound_integer(
-                    int(bo_id))).add_attribute(
+                db.frame_by_id(_arbitration_id(bo_id, tem_s)).add_attribute(
                     attrib.replace('"', ''),
                     value.replace('"', ''))
 
@@ -122,23 +183,23 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
             else:
                 (bu, attrib, value) = line.split(',', 2)
                 db.ecu_by_name(bu).add_attribute(
-                    attrib.replace('"', ''), value[1:-1])
+                    attrib.replace('"', ''), value.strip('"'))
 
         elif mode == 'ParamNetVal':
             if line.startswith("[END_PARAM_NET_VAL]"):
                 mode = ''
             else:
                 (attrib, value) = line.split(',', 1)
-                db.add_attribute(attrib.replace('"', ''), value[1:-1])
+                db.add_attribute(attrib.replace('"', ''), value.strip('"'))
 
         elif mode == 'ParamSigVal':
             if line.startswith("[END_PARAM_SIG_VAL]"):
                 mode = ''
             else:
                 (bo_id, tem_s, signal_name, attrib, value) = line.split(',', 4)
-                db.frame_by_id(ArbitrationId.from_compound_integer(int(bo_id)))\
+                db.frame_by_id(_arbitration_id(bo_id, tem_s))\
                     .signal_by_name(signal_name)\
-                    .add_attribute(attrib.replace('"', ''), value[1:-1])
+                    .add_attribute(attrib.replace('"', ''), value.strip('"'))
 
         elif mode == 'ParamSig':
             if line.startswith("[END_PARAM_SIG]"):
@@ -226,7 +287,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 if is_j1939:
                     new_frame.arbitration_id.pgn = int(arb_id)
                 else:
-                    new_frame.arbitration_id = ArbitrationId.from_compound_integer(int(arb_id))
+                    new_frame.arbitration_id = _arbitration_id(arb_id, extended)
                 #   Frame(int(Id), name, size, transmitter))
                 if extended == 'X':
                     logger.debug("Extended")
@@ -248,10 +309,8 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 factor = float_factory(factor)
                 offset = float_factory(offset)
 
-                if len(temp_array) > 12:
-                    receiver = temp_array[12].split(',')
-                else:
-                    receiver = []
+                # the receiving nodes are the remaining comma separated fields
+                receiver = [ecu.strip() for ecu in temp_array[12:] if ecu.strip()]
 
                 if multiplex == 'M':
                     multiplex = 'Multiplexor'
@@ -305,23 +364,39 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
             # receiver is only given in the signals, so do propagate the receiver to the frame:
             frame.update_receiver()
     db.enum_attribs_to_values()
+    start_value_define = db.signal_defines.get("GenSigStartValue")
+    default_start_value = start_value_define.defaultValue if start_value_define is not None else None
+    for frame in db.frames:
+        frame.cycle_time = canmatrix.utils.decode_cycle_time(frame.attribute("GenMsgCycleTime", db=db))
+        for signal in frame.signals:
+            # no define default for signals: a GenSigCycleTime default would give signals
+            # a cycle time the file never specified and change effective_cycle_time
+            # (gcd over all cycle times) of frames that are correct today (#1087)
+            signal.cycle_time = canmatrix.utils.decode_cycle_time(signal.attributes.get("GenSigCycleTime", 0))
+            set_initial_value(signal, signal.attributes.get("GenSigStartValue", default_start_value))
     free_signals_dummy_frame = db.frame_by_name("VECTOR__INDEPENDENT_SIG_MSG")
     if free_signals_dummy_frame is not None and free_signals_dummy_frame.arbitration_id == 0x40000000:
         db.signals = free_signals_dummy_frame.signals
-        db.del_frame(free_signals_dummy_frame)
+        db.remove_frame(free_signals_dummy_frame)
     return db
 
 
 def dump(mydb, f, **options):
     # type: (canmatrix.CanMatrix, typing.IO, **typing.Any) -> None
+    from canmatrix.formats import _validate_multiplex_export
+    _validate_multiplex_export(mydb, "dbf", options)
+
     # create copy because export changes database
     db = copy.deepcopy(mydb)
     dbf_export_encoding = options.get("dbfExportEncoding", 'iso-8859-1')
     ignore_encoding_errors = options.get("ignoreEncodingErrors", "strict")
     db.enum_attribs_to_keys()
+    free_signals_dummy_frame = None
     if len(db.signals) > 0:
         free_signals_dummy_frame = Frame("VECTOR__INDEPENDENT_SIG_MSG")
-        free_signals_dummy_frame.arbitration_id = ArbitrationId(id=0x40000000, extended=True)
+        # set arbitration id manualy, constructor would not allow this special id
+        free_signals_dummy_frame.arbitration_id.extended = True
+        free_signals_dummy_frame.arbitration_id.id = 0x40000000
         free_signals_dummy_frame.signals = db.signals
         db.add_frame(free_signals_dummy_frame)
 
@@ -344,9 +419,20 @@ def dump(mydb, f, **options):
     if len(cycle_times_of_all_singals) > 0 and max(cycle_times_of_all_singals) > 0:
         db.add_signal_defines("GenSigCycleTime", 'INT 0 65535')
 
-    initial_values_of_all_singals = [x.initial_value for y in db.frames for x in y.signals]
-    if len(initial_values_of_all_singals) > 0 and (max(initial_values_of_all_singals) > 0 or min(initial_values_of_all_singals)) < 0:
+    for frame in db.frames:
+        for signal in frame.signals:
+            if signal.factor == 0:
+                signal.factor = 1
+    if any(x.phys2raw(None) != 0 for y in db.frames for x in y.signals):
         db.add_signal_defines("GenSigStartValue", 'FLOAT 0 100000000000')
+
+    for frame in db.frames:
+        if frame is not free_signals_dummy_frame:
+            canmatrix.utils.set_cycle_time_attribute(frame, "GenMsgCycleTime", db)
+        for signal in frame.signals:
+            canmatrix.utils.set_cycle_time_attribute(signal, "GenSigCycleTime", db)
+            if signal.phys2raw(None) != 0 and not db.signal_defines["GenSigStartValue"].defaultValue:
+                signal.add_attribute("GenSigStartValue", signal.phys2raw(None))
 
     # Frames
     for frame in db.frames:
@@ -387,16 +473,16 @@ def dump(mydb, f, **options):
                 else:
                     sign = 'F'
 
-            if signal.factor == 0:
-                signal.factor = 1
+            # max / factor is rarely exact (0.7 / 0.1 == 6.999999999999999): a few ulp (~2e-16 each) of slack
+            rel_tol = 0 if signal.factor == 1 else 1e-15
 
             out_str += "[START_SIGNALS] " + signal.name \
                        + ",%d,%d,%d,%c," % (signal.size,
                                             which_byte,
                                             int(signal.get_startbit(bit_numbering=1,
                                                                     start_little=True)) % 8,
-                                            sign) + '{:g},{:g}'.format(float(signal.max) / float(signal.factor),
-                                                                   float(signal.min) / float(signal.factor))
+                                            sign) + '{},{}'.format(_format_number(float(signal.max) / float(signal.factor), rel_tol),
+                                                                   _format_number(float(signal.min) / float(signal.factor), rel_tol))
 
             out_str += ",%d,%s,%s" % (signal.is_little_endian, signal.offset, signal.factor)
             multiplex = ""
@@ -433,7 +519,7 @@ def dump(mydb, f, **options):
     for frame in db.frames:
         if frame.comment is not None:
             comment = frame.comment.replace("\n", " ")
-            out_str += str(frame.arbitration_id.id) + ' S "' + comment + '";\n'
+            out_str += "%d %s " % (frame.arbitration_id.id, _frame_format(frame)) + '"' + comment + '";\n'
 
     out_str += "[END_DESC_MSG]\n"
 
@@ -455,7 +541,7 @@ def dump(mydb, f, **options):
         for signal in frame.signals:
             if signal.comment is not None:
                 comment = signal.comment.replace("\n", " ")
-                out_str += "%d S " % frame.arbitration_id.id + signal.name + ' "' + comment + '";\n'
+                out_str += "%d %s " % (frame.arbitration_id.id, _frame_format(frame)) + signal.name + ' "' + comment + '";\n'
 
     out_str += "[END_DESC_SIG]\n"
     out_str += "[END_DESC]\n\n"
@@ -465,41 +551,34 @@ def dump(mydb, f, **options):
     # db-parameter
     out_str += "[START_PARAM_NET]\n"
     for (data_type, define) in sorted(list(db.global_defines.items())):
-        default_val = define.defaultValue
-        if default_val is None:
-            default_val = "0"
-        out_str += '"' + data_type + '",' + define.definition.replace(' ', ',') + ',' + default_val + '\n'
+        out_str += encode_define(data_type, define)
     out_str += "[END_PARAM_NET]\n"
 
     # bu-parameter
     out_str += "[START_PARAM_NODE]\n"
     for (data_type, define) in sorted(list(db.ecu_defines.items())):
-        default_val = define.defaultValue
-        if default_val is None:
-            default_val = "0"
-        out_str += '"' + data_type + '",' + define.definition.replace(' ', ',') + ',' + default_val + '\n'
+        out_str += encode_define(data_type, define)
     out_str += "[END_PARAM_NODE]\n"
 
     # frame-parameter
     out_str += "[START_PARAM_MSG]\n"
     for (data_type, define) in sorted(list(db.frame_defines.items())):
-        default_val = define.defaultValue
-        if default_val is None:
-            default_val = "0"
-        out_str += '"' + data_type + '",'  + define.definition.replace(' ', ',') + '\n'  # + ',' + default_val + '\n'
-
+        out_str += encode_define(data_type, define)
     out_str += "[END_PARAM_MSG]\n"
 
     # signal-parameter
     out_str += "[START_PARAM_SIG]\n"
     for (data_type, define) in list(db.signal_defines.items()):
-        default_val = define.defaultValue
-        if default_val is None:
-            default_val = "0"
-        out_str += '"' + data_type + '",' + define.definition.replace(' ', ',') + ',' + default_val + '\n'
+        out_str += encode_define(data_type, define)
     out_str += "[END_PARAM_SIG]\n"
 
     out_str += "[START_PARAM_VAL]\n"
+    # network attributes:
+    out_str += "[START_PARAM_NET_VAL]\n"
+    for attrib, val in sorted(list(db.attributes.items())):
+        out_str += '"' + attrib + '","' + val + '"\n'
+    out_str += "[END_PARAM_NET_VAL]\n"
+
     # board unit attributes:
     out_str += "[START_PARAM_NODE_VAL]\n"
     for ecu in db.ecus:
@@ -514,7 +593,7 @@ def dump(mydb, f, **options):
             continue
 
         for attrib, val in sorted(list(frame.attributes.items())):
-            out_str += str(frame.arbitration_id.id) + ',S,"' + attrib + '","' + val + '"\n'
+            out_str += "%d,%s," % (frame.arbitration_id.id, _frame_format(frame)) + '"' + attrib + '","' + val + '"\n'
     out_str += "[END_PARAM_MSG_VAL]\n"
 
     # signal-attributes:
@@ -525,7 +604,7 @@ def dump(mydb, f, **options):
 
         for signal in frame.signals:
             for attrib, val in sorted(list(signal.attributes.items())):
-                out_str += str(frame.arbitration_id.id) + ',S,' + signal.name + \
+                out_str += "%d,%s," % (frame.arbitration_id.id, _frame_format(frame)) + signal.name + \
                     ',"' + attrib + '","' + val + '"\n'
     out_str += "[END_PARAM_SIG_VAL]\n"
     out_str += "[END_PARAM_VAL]\n"

@@ -75,6 +75,11 @@ def test_canid_repr():
     assert can_id.j1939_str == "DA:0xCD PGN:0x1AB00 SA:0x02"
 
 
+def test_canid_repr_pdu2():
+    can_id = ArbitrationId(id=0x18FEF121, extended=True)
+    assert can_id.j1939_str == "PGN:0xFEF1 SA:0x21"
+
+
 def test_from_j1939_fields():
     # priority=0, edp=0, dp=1, pf=0xAB, ps=0xCD, sa=0x02 -> 0x01ABCD02
     can_id = ArbitrationId.from_j1939_fields(

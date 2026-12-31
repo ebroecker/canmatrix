@@ -25,11 +25,15 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
+import logging
 import typing
 import attr
 
 import canmatrix.utils
 from decimal import Decimal as DefaultFloatFactory
+
+logger = logging.getLogger(__name__)
+
 
 class Define(object):
     """

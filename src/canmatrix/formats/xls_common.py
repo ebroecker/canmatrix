@@ -19,10 +19,15 @@
 # OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
 # DAMAGE.
 
+import decimal
+import re
+import logging
 import typing
 from builtins import *
 
 from canmatrix._canmatrix import matrix_class
+
+logger = logging.getLogger(__name__)
 
 
 def get_frame_info(db, frame):
@@ -58,8 +63,55 @@ def get_frame_info(db, frame):
     return ret_array
 
 
-def get_signal(db, frame, sig, motorola_bit_format):
-    # type: (canmatrix.CanMatrix, canmatrix.Frame, canmatrix.Signal, str) -> typing.Tuple[typing.List, typing.List]
+def get_byte_base(options, option_name):
+    # type: (typing.Dict[str, typing.Any], str) -> int
+    byte_base = options.get(option_name, 1)
+    if isinstance(byte_base, bool) or not isinstance(byte_base, int) or byte_base not in (0, 1):
+        raise ValueError("{} must be the integer 0 or 1".format(option_name))
+    return byte_base
+
+
+def _format_number(number):
+    # type: (typing.Any) -> str
+    # Keep the compact spelling of "%g" whenever it represents the value exactly.
+    factory = decimal.Decimal if isinstance(number, (int, decimal.Decimal)) else float
+    number = factory(number)
+    compact = "%g" % number
+    if factory(compact) == number:
+        return compact
+    return str(number)
+
+
+def get_range(sig):
+    # type: (canmatrix.Signal) -> str
+    return _format_number(sig.min) + ".." + _format_number(sig.max)
+
+
+def set_range(signal, mini, maxi, additional_columns):
+    # type: (canmatrix.Signal, typing.Any, typing.Any, typing.Iterable[str]) -> None
+    """Set min and max, and the offset or sign if they follow from the range.
+
+    Attributes with an additional column, such as signal.offset, are not changed."""
+    if "signal.min" not in additional_columns:
+        signal.min = mini
+    if "signal.max" not in additional_columns:
+        signal.max = maxi
+    if "signal.offset" in additional_columns or "signal.is_signed" in additional_columns:
+        return
+
+    # the ranges for offset 0 that use all bits of the signal
+    half = 2 ** (signal.size - 1)
+    signed_range = sorted((signal.factor * -half, signal.factor * (half - 1)))
+    unsigned_range = sorted((signal.factor * 0, signal.factor * (2 * half - 1)))
+    if [mini, maxi] == signed_range:
+        signal.is_signed = True
+    elif maxi - mini == unsigned_range[1] - unsigned_range[0] or mini < unsigned_range[0]:
+        # the full range moved by the offset, or a minimum that needs an offset
+        signal.offset = mini - unsigned_range[0]
+
+
+def get_signal(db, frame, sig, motorola_bit_format, byte_base=1):
+    # type: (canmatrix.CanMatrix, canmatrix.Frame, canmatrix.Signal, str, int) -> typing.Tuple[typing.List, typing.List]
     front_array = []  # type: typing.List[typing.Union[str, float]]
     back_array = []
     if motorola_bit_format == "msb":
@@ -70,7 +122,7 @@ def get_signal(db, frame, sig, motorola_bit_format):
         start_bit = sig.get_startbit(bit_numbering=1, start_little=True)
 
     # start byte
-    front_array.append(int(start_bit / 8) + 1)
+    front_array.append(int(start_bit / 8) + byte_base)
     # start bit
     front_array.append(start_bit % 8)
     # signal name
@@ -117,7 +169,7 @@ def get_signal(db, frame, sig, motorola_bit_format):
     if sig.unit.strip():
         # factor not 1.0 ?
         if float(sig.factor) != 1:
-            back_array.append("%g" % float(sig.factor) + "  " + sig.unit)
+            back_array.append(_format_number(sig.factor) + "  " + sig.unit)
         # factor == 1.0
         else:
             back_array.append(sig.unit)
@@ -125,8 +177,32 @@ def get_signal(db, frame, sig, motorola_bit_format):
     else:
         # factor not 1.0 ?
         if float(sig.factor) != 1:
-            back_array.append("%g -" % float(sig.factor))
+            back_array.append(_format_number(sig.factor) + " -")
         # factor == 1.0
         else:
             back_array.append("")
     return front_array, back_array
+
+
+def set_initial_value(signal, value):
+    # type: (canmatrix.Signal, typing.Union[str, float, None]) -> None
+    """Read the start value of the "Signal Default" column. An empty cell keeps the default."""
+    text = str(value).strip() if value is not None else ""
+    if not text:
+        return
+    try:
+        # a number of Excel is a float, whose text has the digits that dump() wrote
+        signal.initial_value = signal.float_factory(text)
+    except (ValueError, ArithmeticError):
+        logger.warning("Start value of signal %s is not a number: '%s'", signal.name, text)
+
+
+def split_multiplex_comment(comment):
+    # type: (str) -> typing.Tuple[typing.Union[str, int, None], str]
+    """Split the multiplex info that get_signal() writes in front of a comment from the comment."""
+    if comment.startswith("Mode Signal:"):
+        return "Multiplexor", comment[12:].lstrip()
+    match = re.match(r"Mode +(\d+) *:", comment)
+    if match:
+        return int(match.group(1)), comment[match.end():]
+    return None, comment

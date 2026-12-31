@@ -115,3 +115,9 @@ def test_define_tolerates_extra_whitespace(definition, exp_type, exp_min, exp_ma
     assert define.type == exp_type
     assert define.min == exp_min
     assert define.max == exp_max
+
+
+def test_define_int_with_fraction_logs_warning(caplog):
+    define = Define("INT 0 10.5")
+    assert (define.min, define.max) == (0, 10)
+    assert "integer was expected but got float" in caplog.text

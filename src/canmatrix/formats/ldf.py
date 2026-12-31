@@ -22,8 +22,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
 
         for mapping in lin_frame.signal_map:
             lin_signal = mapping[1]
-            cm_signal = Signal()
-            cm_signal.is_signed = False
+            cm_signal = Signal(name=lin_signal.name, size=lin_signal.width, is_signed=False)
             if lin_signal.name in ldf.converters:
                 for converter in ldf.converters[lin_signal.name]._converters:
                     if isinstance(converter, ldfparser.encoding.LogicalValue):
@@ -35,15 +34,19 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                             "factor" : converter.scale,
                             "offset" : converter.offset,
                             "unit" : converter.unit})
-                        cm_signal.offset = converter.offset
-                        cm_signal.factor = converter.scale
+                        cm_signal.offset = cm_signal.float_factory(str(converter.offset))
+                        cm_signal.factor = cm_signal.float_factory(str(converter.scale))
                         cm_signal.unit = converter.unit
-                        cm_signal.min = converter.phy_min
-                        cm_signal.max = converter.phy_max
+                        # LDF files contain the raw limits
+                        limits = [cm_signal.raw2phys(limit) for limit in (converter.phy_min, converter.phy_max)]
+                        cm_signal.min = min(limits)
+                        cm_signal.max = max(limits)
 
-            cm_signal.name = lin_signal.name
-            cm_signal.size = lin_signal.width
-            cm_signal.initial_value = lin_signal.init_value
+            init_value = lin_signal.init_value
+            if isinstance(init_value, list):
+                # byte array, the first byte is sent first
+                init_value = int.from_bytes(bytes(init_value), "little")
+            cm_signal.initial_value = cm_signal.raw2phys(init_value)
             for subscriber in lin_signal.subscribers:
                 cm_signal.add_receiver(subscriber.name)
             cm_signal.start_bit = mapping[0]
