@@ -629,3 +629,27 @@ def test_arxml_export_cycle_time(ar_version):
     children = {pdu[0].text: [lxml.etree.QName(child).localname for child in pdu] for pdu in pdus}
     assert children["PDU_Normal"][:3] == ["SHORT-NAME", "LENGTH", timing]
     assert timing not in children["PDU_Event"]
+
+
+@pytest.mark.parametrize("text, value", [
+    ("0", 0), ("12", 12), (" 12 ", 12), ("-12", -12), ("0x1F", 31), ("0b101", 5), ("012", 10), ("00", 0), ("-012", -10)])
+def test_parse_integer(text, value):
+    assert canmatrix.formats.arxml._parse_integer(text) == value
+
+
+def test_arxml_octal_numbers():
+    import io
+
+    db = canmatrix.CanMatrix()
+    frame = canmatrix.Frame("Frame", arbitration_id=1, size=8)
+    frame.add_signal(canmatrix.Signal("Sig", start_bit=8, size=8))
+    db.add_frame(frame)
+    out = io.BytesIO()
+    canmatrix.formats.dump({"": db}, out, "arxml")
+
+    root = lxml.etree.fromstring(out.getvalue())
+    for path in ("{*}IDENTIFIER", "{*}I-SIGNAL-TO-I-PDU-MAPPING/{*}START-POSITION"):
+        root.find(".//" + path).text = "020"
+    frame = canmatrix.formats.loads_flat(lxml.etree.tostring(root), "arxml").frames[0]
+    assert frame.arbitration_id.id == 16
+    assert frame.signals[0].start_bit == 16
