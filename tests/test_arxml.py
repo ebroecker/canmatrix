@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import copy
 import os
 import pytest
 import canmatrix.formats
@@ -604,6 +605,33 @@ def test_arxml_export_start_value(ar_version):
     children = {element[0].text: [lxml.etree.QName(child).localname for child in element] for element in elements}
     assert children["Unsigned"][children["Unsigned"].index("LENGTH") - 1] == init_tag
     assert [name for name in children if init_tag not in children[name]] == ["TooLarge", "TooSmall"]
+
+
+@pytest.mark.parametrize("ar_version", ["3.2.3", "4.1.0"])
+def test_arxml_cycle_time_of_multiplexed_frame(ar_version):
+    import io
+
+    db = canmatrix.CanMatrix()
+    frame = canmatrix.Frame("Mux", arbitration_id=1, size=8, cycle_time=20)
+    frame.add_signal(canmatrix.Signal("Selector", start_bit=0, size=8, is_signed=False, multiplex="Multiplexor"))
+    frame.add_signal(canmatrix.Signal("First", start_bit=8, size=8, multiplex=0))
+    frame.add_signal(canmatrix.Signal("Second", start_bit=8, size=8, multiplex=1))
+    db.add_frame(frame)
+
+    out = io.BytesIO()
+    canmatrix.formats.dump({"": db}, out, "arxml", arVersion=ar_version)
+    assert canmatrix.formats.loads_flat(out.getvalue(), "arxml").frames[0].cycle_time == 20
+
+    # move the timing to the dynamic parts, the fastest one counts
+    root = lxml.etree.fromstring(out.getvalue())
+    timing = next(root.iter("{*}I-PDU-TIMING-SPECIFICATION", "{*}I-PDU-TIMING-SPECIFICATIONS"))
+    static_pdu = timing.getparent()
+    static_pdu.remove(timing)
+    dynamic_pdus = [pdu for pdu in root.iter(static_pdu.tag) if pdu is not static_pdu]
+    for pdu, cycle_time in zip(dynamic_pdus, ("0.5", "0.1")):
+        next(timing.iter("{*}VALUE")).text = cycle_time
+        pdu.insert(2, copy.deepcopy(timing))
+    assert canmatrix.formats.loads_flat(lxml.etree.tostring(root), "arxml").frames[0].cycle_time == 100
 
 
 @pytest.mark.parametrize("ar_version", ["3.2.3", "4.1.0"])
