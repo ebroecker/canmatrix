@@ -24,6 +24,7 @@
 
 - ARXML export writes a `DATA-CONSTR` for a signal whose limits narrow its raw range, so a round trip no longer widens that range back to the full bit range.
 - Docstring of `CanMatrix.remove_signal()` incorrectly referred to frames (copy-paste error).
+- DBC and DBF import no longer apply the `GenSigCycleTime` define default (`BA_DEF_DEF_`) to signals without an own value: it gave signals a cycle time the file never specified and could change `effective_cycle_time` (gcd over all cycle times) of otherwise correct frames. The `GenMsgCycleTime` frame default from #1082 is kept. See #1082, #1087.
 
 ### Compatibility notes
 

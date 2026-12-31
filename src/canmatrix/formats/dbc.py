@@ -1206,7 +1206,10 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
     for frame in db.frames:
         frame.cycle_time = canmatrix.utils.decode_cycle_time(frame.attribute("GenMsgCycleTime", db=db))
         for signal in frame.signals:
-            signal.cycle_time = canmatrix.utils.decode_cycle_time(signal.attribute("GenSigCycleTime", db=db))
+            # no define default for signals: a GenSigCycleTime default would give signals
+            # a cycle time the file never specified and change effective_cycle_time
+            # (gcd over all cycle times) of frames that are correct today (#1087)
+            signal.cycle_time = canmatrix.utils.decode_cycle_time(signal.attributes.get("GenSigCycleTime", 0))
 
     db.enum_attribs_to_values()
     frame_format_define = db.frame_defines.get("VFrameFormat")
