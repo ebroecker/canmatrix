@@ -125,7 +125,7 @@ def create_signal(signal, node_list, type_enums, tag='Signal'):
         for table_value, table_name in sorted(signal.values.items(), key=lambda x: int(x[0])):
             label = lxml.etree.Element(
                 'Label',
-                name=table_name.replace('"', ''),
+                name=table_name,
                 value=str(table_value))
             label_set.append(label)
         xml_signal.append(label_set)
