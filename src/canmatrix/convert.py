@@ -52,16 +52,20 @@ def convert_pdu_container_to_multiplexed(frame):  # type: (canmatrix.Frame) -> c
         return new_frame
     header_id_signal = new_frame.signal_by_name("Header_ID")
     header_dlc_signal = new_frame.signal_by_name("Header_DLC")
-    if header_id_signal is not None and header_dlc_signal is not None:
+    has_header = header_id_signal is not None and header_dlc_signal is not None
+    if has_header:
         header_id_signal.multiplex_setter("Multiplexor")
-        bit_offset = header_id_signal.size + header_dlc_signal.size
-    else:
-        bit_offset = 0
     for sg_id, pdu in enumerate(new_frame.pdus):
         mux_val = pdu.id
+        if has_header:
+            bit_offset = header_id_signal.size + header_dlc_signal.size
+        else:
+            # without a header the frame always has all PDUs, each at its own position
+            bit_offset = pdu.offset_bytes * 8
         signal_group = []
         for signal in pdu.signals:
-            signal.multiplex_setter(mux_val)
+            if has_header:
+                signal.multiplex = signal.multiplex_setter(mux_val)
             signal.start_bit += bit_offset
             signal_group.append(signal.name)
             new_frame.add_signal(signal)
