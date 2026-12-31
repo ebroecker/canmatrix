@@ -26,6 +26,8 @@ import typing
 from builtins import *
 
 import canmatrix
+from canmatrix.Frame import Frame
+from canmatrix.Signal import Signal
 from canmatrix._canmatrix import matrix_class
 
 logger = logging.getLogger(__name__)
@@ -122,6 +124,8 @@ def set_range(signal, mini, maxi, additional_columns):
         signal.max = maxi
     if "signal.offset" in additional_columns or "signal.is_signed" in additional_columns:
         return
+    if not 0 < signal.size <= 128:  # Signal.calculate_raw_range() has a limit of 128 bits, too
+        return
 
     # the ranges for offset 0 that use all bits of the signal
     half = 2 ** (signal.size - 1)
@@ -132,6 +136,41 @@ def set_range(signal, mini, maxi, additional_columns):
     elif maxi - mini == unsigned_range[1] - unsigned_range[0] or mini < unsigned_range[0]:
         # the full range moved by the offset, or a minimum that needs an offset
         signal.offset = mini - unsigned_range[0]
+
+
+def add_missing_columns(db, frame_columns, signal_columns, values_in_rows):
+    # type: (canmatrix.CanMatrix, typing.List[str], typing.List[str], bool) -> None
+    """Add the columns that load() needs to get the same signals and frames again.
+
+    Without them, load() takes the offset and the sign from the range and a frame has 8 bytes or more.
+    If values_in_rows is True, signals with a value table are written without their range."""
+    def is_scaling_known(signal):
+        # type: (canmatrix.Signal) -> bool
+        loaded = Signal(size=signal.size, factor=signal.factor, offset=0, is_signed=False)
+        signal_range = get_range_or_empty(signal)
+        if signal_range and not (values_in_rows and signal.values):
+            mini, maxi = (loaded.float_factory(limit) for limit in signal_range.split(".."))
+            if (mini, maxi) != (0, 1):  # dump() leaves this range empty
+                set_range(loaded, mini, maxi, ["signal." + column for column in signal_columns])
+        return all(column in signal_columns or getattr(loaded, column) == getattr(signal, column)
+                   for column in ("is_signed", "offset"))
+
+    def is_size_known(frame):
+        # type: (canmatrix.Frame) -> bool
+        loaded = Frame(size=8, signals=frame.signals)
+        loaded.calc_dlc()
+        return loaded.size == frame.size
+
+    signals = [signal for frame in db.frames for signal in frame.signals]
+    if not all(is_scaling_known(signal) for signal in signals):
+        signal_columns += [column for column in ("is_signed", "offset") if column not in signal_columns]
+    if "is_float" not in signal_columns and any(signal.is_float for signal in signals):
+        signal_columns.append("is_float")
+    if "size" not in frame_columns and not all(is_size_known(frame) for frame in db.frames):
+        frame_columns.append("size")
+    # load() takes frames with more than 8 bytes for CAN FD
+    if "is_fd" not in frame_columns and any(frame.is_fd and frame.size <= 8 for frame in db.frames):
+        frame_columns.append("is_fd")
 
 
 def get_signal(db, frame, sig, motorola_bit_format, byte_base=1):

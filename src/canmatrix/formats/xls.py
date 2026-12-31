@@ -130,6 +130,8 @@ def dump(db, file, **options):
         additional_frame_columns = options.get("additionalFrameAttributes", "").split(",")  # type: typing.List[str]
     else:
         additional_frame_columns = []  # ["attributes['DisplayDecimalPlaces']"]
+    canmatrix.formats.xls_common.add_missing_columns(
+        db, additional_frame_columns, additional_signal_columns, values_in_rows=True)
 
     motorola_bit_format = options.get("xlsMotorolaBitFormat", "msbreverse")
     byte_base = canmatrix.formats.xls_common.get_byte_base(options, "xlsExportByteBase")
@@ -422,15 +424,21 @@ def load(file, **options):
     frame_id = None
     signal_name = ""
     new_frame = None
+    frame_values = {}  # type: typing.Dict[str, typing.Any]
+    signal_values = {}  # type: typing.Dict[str, typing.Any]
 
     for row_num in range(1, sh.nrows):
         # ignore empty row
         if len(sh.cell(row_num, index['ID']).value) == 0:
             break
+        # an empty cell, e.g. in a row that was added by hand, is the same as a missing column
+        additional_values = {head: sh.cell(row_num, column).value for column, head in additional_inputs.items()
+                             if sh.cell(row_num, column).value != ""}
         # new frame detected
         if sh.cell(row_num, index['ID']).value != frame_id:
             # new Frame
             signal_name = ""  # reset so the first signal of a new frame is never skipped
+            frame_values = {}
             frame_id = sh.cell(row_num, index['ID']).value
             frame_name = sh.cell(row_num, index['frameName']).value
             cycle_time = sh.cell(row_num, index['cycle']).value
@@ -463,19 +471,20 @@ def load(file, **options):
                 cycle_time = 0
             new_frame.cycle_time = cycle_time
 
-            for additional_index in additional_inputs:
-                if "frame" in additional_inputs[additional_index]:
-                    canmatrix.utils.set_attribute_with_type_conversion(new_frame, additional_inputs[additional_index], sh.cell(row_num, additional_index).value)
-
         # new_frame is always set here: the first row either breaks on an empty
         # ID cell above or creates a frame; later rows keep the last frame
         new_frame = typing.cast(Frame, new_frame)
+        frame_values = {**additional_values, **frame_values}  # the first row with a value counts
+        for additional_input, additional_value in frame_values.items():
+            if "frame" in additional_input:
+                canmatrix.utils.set_attribute_with_type_conversion(new_frame, additional_input, additional_value)
 
         # new signal detected
         if sh.cell(row_num, index['signalName']).value != signal_name \
                 and len(sh.cell(row_num, index['signalName']).value) > 0:
             # new Signal
             receiver = []
+            signal_values = {}
             start_byte = int(sh.cell(row_num, index['startbyte']).value) - byte_base
             start_bit = int(sh.cell(row_num, index['startbit']).value)
             signal_name = sh.cell(row_num, index['signalName']).value.strip()
@@ -527,12 +536,7 @@ def load(file, **options):
 
                 canmatrix.formats.xls_common.set_initial_value(new_signal, signal_default)
 
-                for additional_index in additional_inputs:  # todo explain this possibly dangerous code with eval
-                    if "signal" in additional_inputs[additional_index]:
-                        read_additional_signal_attributes(new_signal, additional_inputs[additional_index], sh.cell(row_num, additional_index).value)
-
                 new_frame.add_signal(new_signal)
-                new_signal.add_comment(signal_comment)
                 function = sh.cell(row_num, index['function']).value
 
         if signal_name in ("", "-"):
@@ -541,6 +545,12 @@ def load(file, **options):
                 if 's' in sh.cell(row_num, x).value:
                     new_frame.add_transmitter(sh.cell(0, x).value.strip())
             continue
+
+        signal_values = {**additional_values, **signal_values}
+        for additional_input, additional_value in signal_values.items():  # todo explain this possibly dangerous code with eval
+            if "signal" in additional_input:
+                read_additional_signal_attributes(new_signal, additional_input, additional_value)
+        new_signal.add_comment(signal_comment)
 
         value = str(sh.cell(row_num, index['Value']).value)
         value_name = sh.cell(row_num, index['ValueName']).value
@@ -578,7 +588,7 @@ def load(file, **options):
 
         (mini, maxi, offset, value_table) = parse_value_name_column(value_name, value, new_signal.size, float_factory)
         if ".." in value_name:
-            canmatrix.formats.xls_common.set_range(new_signal, mini, maxi, additional_inputs.values())
+            canmatrix.formats.xls_common.set_range(new_signal, mini, maxi, signal_values)
         if new_signal.min is None:
             new_signal.min = mini
         if new_signal.max is None:

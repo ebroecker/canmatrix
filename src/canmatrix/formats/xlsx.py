@@ -126,6 +126,8 @@ def dump(db, filename, **options):
     values_in_seperate_lines = options.get("xlsValuesInSeperateLines", True)
     additional_signal_columns = [x for x in options.get("additionalSignalAttributes", "").split(",") if x]
     additional_frame_columns = [x for x in options.get("additionalFrameAttributes", "").split(",") if x]
+    canmatrix.formats.xls_common.add_missing_columns(
+        db, additional_frame_columns, additional_signal_columns, values_in_rows=not values_in_seperate_lines)
 
     head_top = [
         'ID',
@@ -420,6 +422,8 @@ def load(file, **options):
     signal_name = ""
     signal_length = 8
     new_frame = None  # type: typing.Optional[canmatrix.Frame]
+    frame_values = {}  # type: typing.Dict[str, typing.Any]
+    signal_values = {}  # type: typing.Dict[str, typing.Any]
     new_signal = None  # type: typing.Optional[canmatrix.Signal]
 
     def get_if_possible(my_row, my_value, default=None):
@@ -433,10 +437,15 @@ def load(file, **options):
         if row[column_heads.index('ID')].value is None or row[column_heads.index('ID')].value == 'ID':
             continue
 
+        # an empty cell, e.g. in a row that was added by hand, is the same as a missing column
+        additional_values = {head: cell.value for head, cell in zip(column_heads, row)
+                             if head.startswith(("frame.", "signal.")) and cell.value not in (None, "")}
+
             # new frame detected
         if row[column_heads.index('ID')].value != frame_id:
             # new Frame
             signal_name = ""  # reset so the first signal of a new frame is never skipped
+            frame_values = {}
             frame_id = row[column_heads.index('ID')].value
             frame_name = row[column_heads.index('Frame Name')].value
             cycle_time = get_if_possible(row, 'Cycle Time [ms]', '0')
@@ -451,9 +460,6 @@ def load(file, **options):
             else:
                 new_frame = Frame(frame_name, arbitration_id=int(frame_id[:-1], 16), size=dlc)
 
-            for col_head in column_heads:
-                if col_head.startswith("frame."):
-                    canmatrix.utils.set_attribute_with_type_conversion(new_frame, col_head, row[column_heads.index(col_head)].value)
             db.add_frame(new_frame)
 
             # eval launch_type
@@ -472,10 +478,15 @@ def load(file, **options):
         # ID cell above or creates a frame; later rows keep the last frame
         # (same narrowing as xls.py in #1112)
         new_frame = typing.cast(Frame, new_frame)
+        frame_values = {**additional_values, **frame_values}  # the first row with a value counts
+        for col_head, additional_value in frame_values.items():
+            if col_head.startswith("frame."):
+                canmatrix.utils.set_attribute_with_type_conversion(new_frame, col_head, additional_value)
 
         # new signal detected
         if get_if_possible(row, 'Signal Name') != signal_name:
             receiver = []  # type: typing.List[str]
+            signal_values = {}
             start_byte = int(get_if_possible(row, 'Signal Byte No.', "0")) - byte_base
             start_bit = int(get_if_possible(row, 'Signal Bit No.', "0"))
             signal_name = get_if_possible(row, 'Signal Name')
@@ -540,6 +551,7 @@ def load(file, **options):
         # AttributeError then, unchanged by this no-op cast)
         new_signal = typing.cast(Signal, new_signal)
 
+        signal_values = {**additional_values, **signal_values}
         value = get_if_possible(row, 'Value')
         if value is not None:
             value = str(value)
@@ -576,7 +588,7 @@ def load(file, **options):
             (mini, maxi) = test.strip().split("..", 2)
             try:
                 canmatrix.formats.xls_common.set_range(
-                    new_signal, new_signal.float_factory(mini), new_signal.float_factory(maxi), column_heads)
+                    new_signal, new_signal.float_factory(mini), new_signal.float_factory(maxi), signal_values)
             except ValueError:
                 new_signal.offset = 0
                 new_signal.min = None
@@ -593,9 +605,9 @@ def load(file, **options):
             new_signal.min = None
             new_signal.max = None
 
-        for col_head in column_heads: # todo explain this possibly dangerous code with eval
+        for col_head, additional_value in signal_values.items(): # todo explain this possibly dangerous code with eval
             if col_head.startswith("signal."):
-                canmatrix.utils.set_attribute_with_type_conversion(new_signal, col_head, row[column_heads.index(col_head)].value)
+                canmatrix.utils.set_attribute_with_type_conversion(new_signal, col_head, additional_value)
 
     # dlc-estimation / dlc is not in xls, thus calculate a minimum-dlc:
     for frame in db.frames:
