@@ -9,6 +9,9 @@
 ### Fixed
 
 - `CanMatrix.decode()` with an unknown frame id no longer crashes with `AttributeError` in matrices without J1939 frames (it logs a warning and returns `{}` instead, consistent with the J1939 branch), and the ID-conflict log path in `CanMatrix.merge()` no longer crashes when the conflicting frame cannot be resolved by `frame_by_id()` (it logs the raw arbitration id instead of a name); both latent `None` bugs were marked as open points in #1104.
+- csv/xls/dbf export of a signal whose `min`/`max` is explicitly `None` no longer crashes with `TypeError`: the range/min/max cells are exported empty (no fallback to calculated values), and the dbf start-value export skips such signals via `utils.start_value_is_exported()` (#1107, decision from #1112).
+- `CsvRow.to_csv()`/`__str__` (csv export) no longer crash on rows with non-string cells (e.g. int cells from `xls_common.get_signal()`); cells are converted with `str()` (#1107).
+- dbf import no longer crashes with `AttributeError` on inconsistent entries (description/attribute blocks referring to unknown frames, ECUs or signals, or malformed description lines); it logs a warning and skips the entry instead (#1107).
 
 ## 1.4.0
 

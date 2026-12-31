@@ -69,7 +69,7 @@ class CsvRow:
                 for x in range(0, max(self._row_dict) + 1)]
 
     def to_csv(self, delimiter=','):  # type: (str) -> str
-        text = delimiter.join(self.as_list)  # type: ignore[arg-type]  # TODO(#1107): cells can be non-str (ints from xls_common.get_signal), join crashes on them - str() conversion would change public __str__, see PR open points
+        text = delimiter.join(str(cell) for cell in self.as_list)
         return text.replace('\n', ' ')
 
     def __str__(self):  # type: () -> str
@@ -206,12 +206,10 @@ def dump(db, file_object, delimiter=',', **options):
                     col = head_top.__len__()
                     col = write_ecu_matrix(ecu_name_list, sig, frame, signal_row, col)
 
-                    if float(sig.min) != 0 or float(sig.max) != 1.0:  # type: ignore[arg-type]  # TODO(#1107): min/max can be None - export semantics undecided, see PR open points
-                        back.insert(0, canmatrix.formats.xls_common.get_range(sig))
-                    elif float(sig.min) == 0 and float(sig.max) == 1.0:  # type: ignore[arg-type]  # TODO(#1107): min/max can be None - export semantics undecided, see PR open points
-                        back.insert(0, canmatrix.formats.xls_common.get_range(sig))
-                    else:
-                        back.insert(0, "")
+                    # min/max not specified (None) -> empty cell, no calc_min()/calc_max()
+                    # fallback (decision #1107); the old if/elif was degenerate: both
+                    # branches inserted get_range(), the else branch was unreachable
+                    back.insert(0, canmatrix.formats.xls_common.get_range_or_empty(sig))
                     '''
                     back += additional_frame_info
                     for item in additional_signal_columns:
@@ -243,12 +241,10 @@ def dump(db, file_object, delimiter=',', **options):
                 col = head_top.__len__()
                 col = write_ecu_matrix(ecu_name_list, sig, frame, signal_row, col)
 
-                if float(sig.min) != 0 or float(sig.max) != 1.0:  # type: ignore[arg-type]  # TODO(#1107): min/max can be None - export semantics undecided, see PR open points
-                    back.insert(0, canmatrix.formats.xls_common.get_range(sig))
-                elif float(sig.min) == 0 and float(sig.max) == 1.0:  # type: ignore[arg-type]  # TODO(#1107): min/max can be None - export semantics undecided, see PR open points
-                    back.insert(0, canmatrix.formats.xls_common.get_range(sig))
-                else:
-                    back.insert(0, "")
+                # min/max not specified (None) -> empty cell, no calc_min()/calc_max()
+                # fallback (decision #1107); the old if/elif was degenerate: both
+                # branches inserted get_range(), the else branch was unreachable
+                back.insert(0, canmatrix.formats.xls_common.get_range_or_empty(sig))
                 '''
                 back += additional_frame_info
                 for item in additional_signal_columns:

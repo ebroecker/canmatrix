@@ -280,8 +280,12 @@ def dump(db, file, **options):
                 (frontRow, backRow) = canmatrix.formats.xls_common.get_signal(db, frame, sig, motorola_bit_format, byte_base)
                 write_excel_line(worksheet, row, front_col, frontRow, sig_style)
 
-                if float(sig.min) != 0 or float(sig.max) != 1.0:  # type: ignore[arg-type]  # TODO(#1107): min/max can be None - export semantics undecided, see PR open points
-                    backRow.insert(0, canmatrix.formats.xls_common.get_range(sig))
+                if sig.min is None or sig.max is None:
+                    # min/max not specified -> empty cell, no calc_min()/calc_max()
+                    # fallback (decision #1107)
+                    backRow.insert(0, "")
+                elif float(sig.min) != 0 or float(sig.max) != 1.0:
+                    backRow.insert(0, canmatrix.formats.xls_common.get_range_or_empty(sig))
                 else:
                     backRow.insert(0, "")
                 backRow.insert(0, "")
@@ -507,7 +511,7 @@ def load(file, **options):
                     is_little_endian=is_little_endian,
                     is_signed=is_signed,
                     receivers=receiver,
-                    multiplex=multiplex)  # type: ignore[arg-type]  # TODO(#1107): Signal.multiplex is declared Union[str,int] but defaults to None - honest fix is widening the type comment in Signal.py (core module), see PR open points
+                    multiplex=multiplex)
 
                 if not is_little_endian:
                     # motorola

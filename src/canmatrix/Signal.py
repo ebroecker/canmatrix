@@ -151,7 +151,7 @@ class Signal(object):
     unit = attr.ib(default="")  # type: str
     receivers = attr.ib(factory=list)  # type: typing.MutableSequence[str]
     comment = attr.ib(default=None)  # type: typing.Optional[str]
-    multiplex = attr.ib(default=None)  # type: typing.Union[str, int]
+    multiplex = attr.ib(default=None)  # type: typing.Optional[typing.Union[str, int]]
 
     mux_value = attr.ib(default=None)
     is_float = attr.ib(default=False)  # type: bool
