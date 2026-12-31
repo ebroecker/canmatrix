@@ -616,7 +616,9 @@ def _cycle_times(matrix):
 def test_cycle_time_from_default():
     matrix = canmatrix.formats.loads_flat(CYCLE_TIME_DEFAULTS, "dbc")
 
-    assert _cycle_times(matrix) == {"Default": [100, 50, 10], "Own": [20, 50], "Zero": [0, 0]}
+    # the frame default applies (#1082), the signal default does not (#1087):
+    # signals without an own GenSigCycleTime keep a cycle time of 0
+    assert _cycle_times(matrix) == {"Default": [100, 0, 10], "Own": [20, 0], "Zero": [0, 0]}
 
 
 @pytest.mark.parametrize("export_type", ["dbc", "dbf"])
@@ -637,7 +639,69 @@ def test_export_cycle_time_with_default(export_type):
     out = io.BytesIO()
     canmatrix.formats.dump(matrix, out, export_type)
     exported = canmatrix.formats.loads_flat(out.getvalue(), export_type)
-    assert _cycle_times(exported) == {"Default": [0, 50, 10], "Own": [100, 0], "Zero": [5, 0]}
+    assert _cycle_times(exported) == {"Default": [0, 0, 10], "Own": [100, 0], "Zero": [5, 0]}
+
+
+def test_gensigcycletime_default_ignored():
+    """Phase-1-Nachweis zu #1087: ein GenSigCycleTime-Default (BA_DEF_DEF_) darf
+    Signalen ohne eigene BA_-Zeile keine Zykluszeit geben.
+
+    Gemessen auf development mit #1082 (vor diesem Fix): das Signal bekam
+    cycle_time 100 statt 0, und effective_cycle_time kippte per gcd von 30
+    auf 10 (gcd(30, 100)), obwohl Frame und Datei unveraendert korrekt waren.
+    """
+    dbc = textwrap.dedent(u'''\
+        BO_ 256 Status: 8 Vector__XXX
+         SG_ Speed : 0|8@1+ (1,0) [0|255] "" Vector__XXX
+
+        BO_ 257 Slow: 8 Vector__XXX
+         SG_ Speed : 0|8@1+ (1,0) [0|255] "" Vector__XXX
+
+        BO_ 258 Defaulted: 8 Vector__XXX
+         SG_ Speed : 0|8@1+ (1,0) [0|255] "" Vector__XXX
+
+        BA_DEF_ BO_ "GenMsgCycleTime" INT 0 65535;
+        BA_DEF_ SG_ "GenSigCycleTime" INT 0 65535;
+        BA_DEF_DEF_ "GenMsgCycleTime" 100;
+        BA_DEF_DEF_ "GenSigCycleTime" 100;
+        BA_ "GenMsgCycleTime" BO_ 256 10;
+        BA_ "GenMsgCycleTime" BO_ 257 30;
+    ''')
+    matrix = canmatrix.formats.loads_flat(dbc, "dbc")
+
+    status = matrix.frame_by_name("Status")
+    assert status.cycle_time == 10
+    assert status.signals[0].cycle_time == 0
+    assert status.effective_cycle_time == 10
+
+    # gcd(30, 100) waere 10: ohne Fix aenderte der Signal-Default die
+    # effective_cycle_time eines korrekten Frames
+    slow = matrix.frame_by_name("Slow")
+    assert slow.cycle_time == 30
+    assert slow.signals[0].cycle_time == 0
+    assert slow.effective_cycle_time == 30
+
+    # Kernfeature aus #1082 bleibt: Frame ohne eigene Zeile bekommt den Default
+    defaulted = matrix.frame_by_name("Defaulted")
+    assert defaulted.cycle_time == 100
+    assert defaulted.signals[0].cycle_time == 0
+
+
+@pytest.mark.parametrize("define, default", [
+    ('ENUM "NoCycle","Fast"', '"NoCycle"'),
+    ('STRING', '"unknown"'),
+])
+def test_cycle_time_ignores_a_default_without_a_number(define, default):
+    """Guard aus #1087: ein nicht-numerischer Define-Default ergibt 0, kein Crash."""
+    dbc = textwrap.dedent(u'''\
+        BO_ 17 Frame_1: 8 Vector__XXX
+         SG_ sig1 : 0|8@1- (1,0) [0|0] "" Vector__XXX
+
+        BA_DEF_ BO_ "GenMsgCycleTime" {};
+        BA_DEF_DEF_ "GenMsgCycleTime" {};
+    ''').format(define, default)
+    matrix = canmatrix.formats.loads_flat(dbc, "dbc")
+    assert matrix.frames[0].cycle_time == 0
 
 
 @pytest.mark.parametrize("default", ['', 'BA_DEF_DEF_ "GenMsgCycleTime" "";'])

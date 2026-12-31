@@ -161,6 +161,54 @@ def test_import_initial_value(default, attributes, initial_value):
     assert signal.initial_value == initial_value
 
 
+def test_gensigcycletime_default_ignored():
+    """DBF-Gegenstueck zum DBC-Test gleichen Namens (#1087):
+    der GenSigCycleTime-Default darf Signalen ohne eigenen Wert keine
+    Zykluszeit geben; der GenMsgCycleTime-Default fuer Frames bleibt (#1082).
+
+    Gemessen auf development mit #1082 (vor diesem Fix): signal.cycle_time
+    100 statt 0 und effective_cycle_time 10 statt 30 (gcd(30, 100)).
+    """
+    lines = [
+        "[PROTOCOL] CAN",
+        "[START_MSG] Status,256,8,1,1,S,Vector__XXX",
+        "[START_SIGNALS] Speed,8,1,0,U,255,0,1,0,1,,,",
+        "[END_MSG]",
+        "[START_MSG] Slow,257,8,1,1,S,Vector__XXX",
+        "[START_SIGNALS] Speed,8,1,0,U,255,0,1,0,1,,,",
+        "[END_MSG]",
+        "[START_MSG] Defaulted,258,8,1,1,S,Vector__XXX",
+        "[START_SIGNALS] Speed,8,1,0,U,255,0,1,0,1,,,",
+        "[END_MSG]",
+        "[START_PARAM_MSG]",
+        '"GenMsgCycleTime",INT,100,0,65535',
+        "[END_PARAM_MSG]",
+        "[START_PARAM_SIG]",
+        '"GenSigCycleTime",INT,100,0,65535',
+        "[END_PARAM_SIG]",
+        "[START_PARAM_MSG_VAL]",
+        '256,S,"GenMsgCycleTime","10"',
+        '257,S,"GenMsgCycleTime","30"',
+        "[END_PARAM_MSG_VAL]",
+    ]
+    db = canmatrix.formats.loads_flat("\n".join(lines), "dbf")
+
+    status = db.frame_by_name("Status")
+    assert status.cycle_time == 10
+    assert status.signals[0].cycle_time == 0
+    assert status.effective_cycle_time == 10
+
+    slow = db.frame_by_name("Slow")
+    assert slow.cycle_time == 30
+    assert slow.signals[0].cycle_time == 0
+    assert slow.effective_cycle_time == 30
+
+    # Kernfeature aus #1082 bleibt: Frame ohne eigene Zeile bekommt den Default
+    defaulted = db.frame_by_name("Defaulted")
+    assert defaulted.cycle_time == 100
+    assert defaulted.signals[0].cycle_time == 0
+
+
 def test_initial_values_round_trip():
     db = CanMatrix()
     frame = Frame("testFrame", arbitration_id=ArbitrationId(id=0x123), size=8)
