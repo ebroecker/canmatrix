@@ -286,6 +286,37 @@ def test_decoding_between_multiplexed_and_container_pdu():
     assert decoded["s12"].raw_value == 200
 
 
+@pytest.mark.parametrize("extension", ["dbc", "dbf", "json", "kcd", "xlsx"])
+def test_export_container_as_multiplexed_frame(extension):
+    frame = Frame(name="container", arbitration_id=ArbitrationId(1), size=8)
+    frame.add_signal(Signal("Header_ID", start_bit=0, size=24, is_signed=False))
+    frame.add_signal(Signal("Header_DLC", start_bit=24, size=8, is_signed=False))
+    for pdu_id in (5, 9):
+        pdu = Pdu(name="pdu{}".format(pdu_id), id=pdu_id, size=4)
+        pdu.add_signal(Signal("s{}".format(pdu_id), start_bit=0, size=32, is_signed=False))
+        frame.add_pdu(pdu)
+    db = canmatrix.CanMatrix()
+    db.add_frame(convert_pdu_container_to_multiplexed(frame))
+
+    out = io.BytesIO()
+    out.close = lambda: None
+    canmatrix.formats.dump(db, out, extension)
+    imported = canmatrix.formats.load_flat(io.BytesIO(out.getvalue()), extension).frames[0]
+    assert {signal.name: signal.multiplex for signal in imported.signals} == {
+        "Header_ID": "Multiplexor", "Header_DLC": None, "s5": 5, "s9": 9}
+
+
+def test_container_without_header_to_frame():
+    frame = Frame(name="container", size=4)
+    for offset in (0, 2):
+        pdu = Pdu(name="pdu{}".format(offset), size=2, offset_bytes=offset)
+        pdu.add_signal(Signal("s{}".format(offset), start_bit=0, size=16, is_signed=False))
+        frame.add_pdu(pdu)
+
+    decoded = convert_pdu_container_to_multiplexed(frame).decode(bytearray([1, 0, 2, 0]))
+    assert {name: signal.raw_value for name, signal in decoded.items()} == {"s0": 1, "s2": 2}
+
+
 @pytest.mark.parametrize("is_little_endian", [True, False])
 @pytest.mark.parametrize("data, expected", [
     # both PDUs complete
