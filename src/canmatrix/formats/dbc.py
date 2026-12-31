@@ -231,7 +231,8 @@ def dump(in_db, f, **options):
         # set arbitration id manualy, constructor would not allow this special id
         free_signals_dummy_frame.arbitration_id.extended = True
         free_signals_dummy_frame.arbitration_id.id = 0x40000000
-        free_signals_dummy_frame.signals = free_signals_dummy_frame.signals + db.signals
+        # signals is a list at runtime (attrs factory=list); MutableSequence has no __add__
+        free_signals_dummy_frame.signals = list(free_signals_dummy_frame.signals) + list(db.signals)
 
     # shorten long environment variable names
     for env_var_name in copy.deepcopy(db.env_vars):
@@ -455,7 +456,8 @@ def dump(in_db, f, **options):
     for add_defines, elements in [(db.add_global_defines, [db]), (db.add_ecu_defines, db.ecus),
                                   (db.add_frame_defines, db.frames),
                                   (db.add_signal_defines, [signal for frame in db.frames for signal in frame.signals])]:
-        for element in elements:
+        # all four collections above hold objects with .attributes; mypy joins their element types to object
+        for element in typing.cast(typing.Iterable[typing.Any], elements):
             for attrib in element.attributes:
                 add_defines(attrib, "STRING")
 
@@ -613,6 +615,24 @@ class _FollowUps(object):
     NOTHING, SIGNAL_COMMENT, FRAME_COMMENT, BOARD_UNIT_COMMENT, GLOBAL_COMMENT, NEW_SYMBOLS = range(6)
 
 
+_MatchT = typing.TypeVar("_MatchT", str, bytes)
+
+
+def _match(regexp, line):
+    # type: (typing.Pattern[_MatchT], typing.Any) -> typing.Match[_MatchT]
+    """Match result typed as non-Optional for the load() line parser.
+
+    Several load() branches use a match result without a None check. That is
+    contained today by the per-line try/except around the loop body (its
+    handler prints the line number and skips the line): a None match raises
+    AttributeError at the first .group() call. Where a sibling match on the
+    same line content is guarded (temp vs. temp_raw), both agree for real
+    inputs. This helper only makes the existing flow explicit for mypy --
+    typing.cast is the identity function, runtime behavior is unchanged.
+    """
+    return typing.cast(typing.Match[_MatchT], regexp.match(line))
+
+
 def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatrix
     dbc_import_encoding = options.get("dbcImportEncoding", 'iso-8859-1')
     dbc_comment_encoding = options.get("dbcImportCommentEncoding", dbc_import_encoding)
@@ -625,6 +645,9 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
     signal = None  # type: typing.Optional[canmatrix.Signal]
     frame = None
     board_unit = None
+    temp = None  # type: typing.Optional[typing.Match[str]]
+    temp_raw = None  # type: typing.Optional[typing.Match[bytes]]
+    tempba = None  # type: typing.Optional[typing.Match[str]]
     db = CanMatrix()
     frames_by_id = {}  # type: typing.Dict[int, canmatrix.Frame]
 
@@ -694,13 +717,18 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 # in the frame before it
                 frame = None
                 regexp = re.compile(r"^BO_ ([^\ ]+) ([^\ ]+) *: *([^\ :]+) ([^\ ]+)")
-                temp = regexp.match(decoded)
+                temp = _match(regexp, decoded)
     #            db.frames.addFrame(Frame(temp.group(1), temp.group(2), temp.group(3), temp.group(4)))
                 frame = Frame(temp.group(2), arbitration_id=int(temp.group(1)),
                                         size=int(temp.group(3)), transmitters=temp.group(4).split())
                 db.frames.append(frame)
                 add_frame_by_id(frame)
             elif decoded.startswith("SG_ "):
+                # frame comes from the preceding BO_ line; on malformed input (SG_ without a
+                # preceding BO_) it is None and the dereference is contained by the per-line
+                # handler at the end of the loop -- the cast only makes this flow explicit
+                # for mypy, runtime behavior is unchanged
+                frame = typing.cast(Frame, frame)
                 original_line = l
                 if decoded.strip().endswith(r'"'):
                     decoded += r" Vector__XXX"
@@ -709,7 +737,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 regexp = re.compile(pattern)
                 temp = regexp.match(decoded)
                 regexp_raw = re.compile(pattern.encode(dbc_import_encoding))
-                temp_raw = regexp_raw.match(original_line)
+                temp_raw = _match(regexp_raw, original_line)
                 if temp:
                     receiver = [b.strip() for b in temp.group(11).split(',')]
 
@@ -740,8 +768,8 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                     pattern = r"^SG_ +(\S+) +(\S+) *: *(\d+)\|(\d+)@(\d+)([\+|\-]) *\(([0-9.+\-eE]+),([0-9.+\-eE]+)\) *\[([0-9.+\-eE]+)\|([0-9.+\-eE]+)\] +\"(.*)\" +(.*)"
                     regexp = re.compile(pattern)
                     regexp_raw = re.compile(pattern.encode(dbc_import_encoding))
-                    temp = regexp.match(decoded)
-                    temp_raw = regexp_raw.match(original_line)
+                    temp = _match(regexp, decoded)
+                    temp_raw = _match(regexp_raw, original_line)
                     receiver = [b.strip() for b in temp.group(12).split(',')]
                     multiplex = temp.group(2)  # type: str
 
@@ -755,9 +783,11 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                         is_complex_multiplexed = True
                         multiplex = multiplex[:-1]
 
+                    # the mux token stays a str above; the Signal kwarg accepts str or int
+                    multiplex_value = multiplex  # type: typing.Union[str, int]
                     if multiplex != 'Multiplexor':
                         try:
-                            multiplex = int(multiplex[1:])
+                            multiplex_value = int(multiplex[1:])
                         except:
                             raise Exception('error decoding line', line)
 
@@ -777,7 +807,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                         max=temp.group(10),
                         unit=unescape_quotes(temp_raw.group(11).decode(dbc_import_encoding)),
                         receivers=receiver,
-                        multiplex=multiplex,
+                        multiplex=multiplex_value,
                         **extras
                     )
 
@@ -795,8 +825,9 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
 
             elif decoded.startswith("BO_TX_BU_ "):
                 regexp = re.compile(r"^BO_TX_BU_ ([0-9]+) *: *([^ ].*);")
-                temp = regexp.match(decoded)
-                frame = get_frame_by_id(ArbitrationId.from_compound_integer(int(temp.group(1))))
+                temp = _match(regexp, decoded)
+                # unknown frame id -- the None dereference below is contained by the per-line handler
+                frame = typing.cast(Frame, get_frame_by_id(ArbitrationId.from_compound_integer(int(temp.group(1)))))
                 for ecu_name in temp.group(2).split(','):
                     frame.add_transmitter(ecu_name)
             elif decoded.startswith("CM_ SG_ "):
@@ -804,9 +835,10 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 regexp = re.compile(pattern)
                 regexp_raw = re.compile(pattern.encode(dbc_import_encoding))
                 temp = regexp.match(decoded)
-                temp_raw = regexp_raw.match(l)
+                temp_raw = _match(regexp_raw, l)
                 if temp:
-                    frame = get_frame_by_id(ArbitrationId.from_compound_integer(int(temp.group(1))))
+                    # unknown frame id -- the None dereference below is contained by the per-line handler
+                    frame = typing.cast(Frame, get_frame_by_id(ArbitrationId.from_compound_integer(int(temp.group(1)))))
                     signal = frame.signal_by_name(temp.group(2))
                     if signal:
                         try:
@@ -821,9 +853,10 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                     regexp = re.compile(pattern)
                     regexp_raw = re.compile(pattern.encode(dbc_import_encoding))
                     temp = regexp.match(decoded)
-                    temp_raw = regexp_raw.match(l)
+                    temp_raw = _match(regexp_raw, l)
                     if temp:
-                        frame = get_frame_by_id(ArbitrationId.from_compound_integer(int(temp.group(1))))
+                        # unknown frame id -- the None dereference below is contained by the per-line handler
+                        frame = typing.cast(Frame, get_frame_by_id(ArbitrationId.from_compound_integer(int(temp.group(1)))))
                         signal = frame.signal_by_name(temp.group(2))
                         try:
                             comment = temp_raw.group(3).decode(
@@ -839,7 +872,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 regexp = re.compile(pattern)
                 regexp_raw = re.compile(pattern.encode(dbc_import_encoding))
                 temp = regexp.match(decoded)
-                temp_raw = regexp_raw.match(l)
+                temp_raw = _match(regexp_raw, l)
                 if temp:
                     frame = get_frame_by_id(ArbitrationId.from_compound_integer(int(temp.group(1))))
                     if frame:
@@ -855,7 +888,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                     regexp = re.compile(pattern)
                     regexp_raw = re.compile(pattern.encode(dbc_import_encoding))
                     temp = regexp.match(decoded)
-                    temp_raw = regexp_raw.match(l)
+                    temp_raw = _match(regexp_raw, l)
                     if temp:
                         frame = get_frame_by_id(ArbitrationId.from_compound_integer(int(temp.group(1))))
                         try:
@@ -871,7 +904,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 regexp = re.compile(pattern)
                 regexp_raw = re.compile(pattern.encode(dbc_import_encoding))
                 temp = regexp.match(decoded)
-                temp_raw = regexp_raw.match(l)
+                temp_raw = _match(regexp_raw, l)
                 if temp:
                     board_unit = db.ecu_by_name(temp.group(1))
                     if board_unit:
@@ -885,7 +918,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                     regexp = re.compile(pattern)
                     regexp_raw = re.compile(pattern.encode(dbc_import_encoding))
                     temp = regexp.match(decoded)
-                    temp_raw = regexp_raw.match(l)
+                    temp_raw = _match(regexp_raw, l)
                     if temp:
                         board_unit = db.ecu_by_name(temp.group(1))
                         if board_unit:
@@ -918,7 +951,8 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
 
                     if frame_id:  # value for Frame
                         try:
-                            frame = get_frame_by_id(ArbitrationId.from_compound_integer(int(frame_id)))
+                            # unknown frame id -- the None dereference below is contained by the per-line handler
+                            frame = typing.cast(Frame, get_frame_by_id(ArbitrationId.from_compound_integer(int(frame_id))))
                             sg = frame.signal_by_name(signal_name)
                             for i in range(math.floor(len(temp_list) / 2)):
                                 val = temp_list[i * 2 + 1]
@@ -963,7 +997,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 regexp_raw = re.compile(pattern.encode(dbc_import_encoding))
                 temp = regexp.match(substring)
                 substring_line = l[7:].strip()[3:].strip()
-                temp_raw = regexp_raw.match(substring_line)
+                temp_raw = _match(regexp_raw, substring_line)
                 if temp:
                     if define_type == "SG_":
                         db.add_signal_defines(temp.group(1), temp_raw.group(2).decode(dbc_import_encoding))
@@ -979,26 +1013,29 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 regexp = re.compile(pattern)
                 regexp_raw = re.compile(pattern.encode(dbc_import_encoding))
                 temp = regexp.match(decoded)
-                temp_raw = regexp_raw.match(l)
+                temp_raw = _match(regexp_raw, l)
                 if temp:
                     db.add_global_defines(temp.group(1),
                                           temp_raw.group(2).decode(dbc_import_encoding))
 
             elif decoded.startswith("BA_ "):
                 regexp = re.compile(r"^BA_ +\".+?\" +(.+)")
-                tempba = regexp.match(decoded)
+                tempba = _match(regexp, decoded)
 
                 if tempba.group(1).strip().startswith("BO_ "):
                     regexp = re.compile(r"^BA_ +\"([^\"]+)\" +BO_ +(\d+) +([^ ].*);")
-                    temp = regexp.match(decoded)
-                    get_frame_by_id(ArbitrationId.from_compound_integer(int(temp.group(2)))).add_attribute(
-                        temp.group(1), temp.group(3))
+                    temp = _match(regexp, decoded)
+                    # unknown frame id -- the None dereference is contained by the per-line handler
+                    frame = typing.cast(Frame, get_frame_by_id(ArbitrationId.from_compound_integer(int(temp.group(2)))))
+                    frame.add_attribute(temp.group(1), temp.group(3))
                 elif tempba.group(1).strip().startswith("SG_ "):
                     regexp = re.compile(r"^BA_ +\"([^\"]+)\" +SG_ +(\d+) +(\S+) +([^ ].*);")
                     temp = regexp.match(decoded)
                     if temp is not None:
-                        get_frame_by_id(ArbitrationId.from_compound_integer(int(temp.group(2)))).signal_by_name(
-                            temp.group(3)).add_attribute(temp.group(1), temp.group(4))
+                        # unknown frame/signal -- the None dereference is contained by the per-line handler
+                        frame = typing.cast(Frame, get_frame_by_id(ArbitrationId.from_compound_integer(int(temp.group(2)))))
+                        signal = typing.cast(Signal, frame.signal_by_name(temp.group(3)))
+                        signal.add_attribute(temp.group(1), temp.group(4))
                 elif tempba.group(1).strip().startswith("EV_ "):
                     regexp = re.compile(r"^BA_ +\"([^\"]+)\" +EV_ +(\S+) +((?:[^ ].*)?);")
                     temp = regexp.match(decoded)
@@ -1006,7 +1043,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                         db.add_env_attribute(temp.group(2), temp.group(1), temp.group(3))
                 elif tempba.group(1).strip().startswith("BU_ "):
                     regexp = re.compile(r"^BA_ +\"([^\"]*)\" +BU_ +(\S+) +([^ ].*);")
-                    temp = regexp.match(decoded)
+                    temp = _match(regexp, decoded)
                     ecu = db.ecu_by_name(temp.group(2))
                     if ecu is None:
                         ecu = Ecu(temp.group(2))
@@ -1032,18 +1069,22 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
 
             elif decoded.startswith("SIG_GROUP_ "):
                 regexp = re.compile(r"^SIG_GROUP_ +(\S+) +(\S+) +(\S+) +\:(.*);")
-                temp = regexp.match(decoded)
+                temp = _match(regexp, decoded)
                 frame = get_frame_by_id(ArbitrationId.from_compound_integer(int(temp.group(1))))
                 if frame is not None:
                     signal_array = temp.group(4).split(' ')
-                    frame.add_signal_group(temp.group(2), temp.group(3), signal_array)  # todo wrong annotation in canmatrix? Id is a string?
+                    # TODO(#1107): the group id arrives as str from the file, but Frame.add_signal_group
+                    # annotates Id as int and all other importers pass ints -- converting here would
+                    # change the stored type; owner decision pending, see PR text
+                    frame.add_signal_group(temp.group(2), temp.group(3), signal_array)  # type: ignore[arg-type]
 
             elif decoded.startswith("SIG_VALTYPE_ "):
                 regexp = re.compile(r"^SIG_VALTYPE_ +(\S+) +([^\s:]+)\s*\:(.*);")
-                temp = regexp.match(decoded)
+                temp = _match(regexp, decoded)
                 frame = get_frame_by_id(ArbitrationId.from_compound_integer(int(temp.group(1))))
                 if frame:
-                    signal = frame.signal_by_name(temp.group(2))
+                    # unknown signal name -- the None dereference below is contained by the per-line handler
+                    signal = typing.cast(Signal, frame.signal_by_name(temp.group(2)))
                     signal.is_float = True
     #                SIG_VALTYPE_ 0 float : 1;
 
@@ -1052,7 +1093,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 regexp = re.compile(pattern)
                 regexp_raw = re.compile(pattern.encode(dbc_import_encoding))
                 temp = regexp.match(decoded)
-                temp_raw = regexp_raw.match(l)
+                temp_raw = _match(regexp_raw, l)
                 if temp:
                     db.add_define_default(temp.group(1),
                                           unescape_quotes(temp_raw.group(2).decode(dbc_import_encoding)))
@@ -1094,7 +1135,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
             elif decoded.startswith("EV_ "):
                 pattern = r"^EV_ +([\S\-\_]+?) *\: +([0-9]+) +\[([0-9.+\-eE]+)\|([0-9.+\-eE]+)\] +\"([^\"]*)\" +([0-9.+\-eE]+) +([0-9.+\-eE]+) +([\S\-]+?) +((?:[^ ].*)?);"
                 regexp = re.compile(pattern)
-                temp = regexp.match(decoded)
+                temp = _match(regexp, decoded)
 
                 var_name = temp.group(1)
                 var_type = temp.group(2)
@@ -1125,15 +1166,17 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
             db.env_vars[long_name] = db.env_vars.pop(env_var_name)
     long_ecu_names = {}  # type: typing.Dict[str, str]
     for ecu in db.ecus:
-        if ecu.attributes.get("SystemNodeLongSymbol", None) is not None:
-            long_name = ecu.attributes.get("SystemNodeLongSymbol")[1:-1]
+        long_symbol = ecu.attributes.get("SystemNodeLongSymbol", None)
+        if long_symbol is not None:
+            long_name = long_symbol[1:-1]
             long_ecu_names[ecu.name] = long_name
             ecu.name = long_name
             ecu.del_attribute("SystemNodeLongSymbol")
     replace_ecu_names(db, long_ecu_names)
     for frame in db.frames:
-        if frame.attributes.get("SystemMessageLongSymbol", None) is not None:
-            frame.name = frame.attributes.get("SystemMessageLongSymbol")[1:-1]
+        long_symbol = frame.attributes.get("SystemMessageLongSymbol", None)
+        if long_symbol is not None:
+            frame.name = long_symbol[1:-1]
             frame.del_attribute("SystemMessageLongSymbol")
         # receiver is only given in the signals, so do propagate the receiver
         # to the frame:
