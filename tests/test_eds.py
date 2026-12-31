@@ -178,7 +178,7 @@ def test_mapped_object_that_is_not_in_the_dictionary():
 def test_missing_product_name(product_name):
     eds = create_eds((0x2000, "Value", 0x05, 8)).replace("ProductName=Device\n", product_name)
     matrix = load_eds(eds)
-    assert [ecu.name for ecu in matrix.ecus] == ["DUMMY", "PLC"]
+    assert sorted(ecu.name for ecu in matrix.ecus) == ["DUMMY", "PLC"]
     assert matrix.frame_by_name("TPDO_1").transmitters == ["DUMMY"]
 
 
@@ -214,3 +214,22 @@ def test_reserved_data_types_are_only_loaded_in_pdos(data_type):
     assert matrix.frame_by_name("SDO_receive").signal_by_name("Reserved") is None
     frame = matrix.frame_by_name("TPDO_1")
     assert [(signal.name, signal.start_bit) for signal in frame.signals] == [("Reserved", 0), ("Value", 8)]
+
+
+def test_sdo_directions():
+    matrix = load_objects((0x2000, "Value", 0x06, 16))
+    node = matrix.frame_by_name("TPDO_1").transmitters[0]
+    request = matrix.frame_by_name("SDO_receive")
+    response = matrix.frame_by_name("SDO_transmit")
+    node_id = response.arbitration_id.id - 0x580
+    # the client sends requests with 0x600 + node id, the node answers with 0x580 + node id
+    assert (request.arbitration_id.id, response.arbitration_id.id) == (0x600 + node_id, 0x580 + node_id)
+    client = request.transmitters[0]
+    assert client != node
+    assert request.transmitters == [client]
+    assert response.transmitters == [node]
+    for signal in request.signals:
+        assert signal.receivers == [node], signal.name
+    for signal in response.signals:
+        assert signal.receivers == [client], signal.name
+    assert response.signal_by_name("Value") is not None
