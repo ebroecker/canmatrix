@@ -56,6 +56,23 @@ def decode_cycle_time(value):  # type: (typing.Any) -> int
         return 0
 
 
+def start_value_is_exported(signal, define):
+    # type: (typing.Any, typing.Any) -> bool
+    """Check if the start value needs an attribute, because an import would not get it otherwise."""
+    raw_value = signal.phys2raw(None)
+    if signal.initial_value == raw_value == 0 and "GenSigStartValue" in signal.attributes:
+        # nobody set the start value, so the attribute is kept
+        return False
+    exported_value = signal.attributes.get("GenSigStartValue", define.defaultValue if define is not None else None)
+    try:
+        return signal.float_factory(exported_value) * signal.factor + signal.offset != signal.initial_value
+    except (ArithmeticError, TypeError, ValueError):
+        # The value is missing, empty or no number. An import uses the physical value 0 or the minimum then,
+        # but other tools use the raw value 0.
+        default_value = 0 if signal.min <= 0 <= signal.max else signal.min
+        return raw_value != 0 or signal.phys2raw(default_value) != 0
+
+
 def set_cycle_time_attribute(item, name, db):  # type: (typing.Any, str, typing.Any) -> None
     """Set the attribute of a frame or signal, unless its value or its default already gives the cycle time."""
     if item.cycle_time == 0 and name in item.attributes:

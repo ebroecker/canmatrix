@@ -423,7 +423,10 @@ def dump(mydb, f, **options):
         for signal in frame.signals:
             if signal.factor == 0:
                 signal.factor = 1
-    if any(x.phys2raw(None) != 0 for y in db.frames for x in y.signals):
+    # the define has to exist before the attributes of the first signal are set
+    start_value_define = db.signal_defines.get("GenSigStartValue")
+    if any(signal.phys2raw(None) != 0 or canmatrix.utils.start_value_is_exported(signal, start_value_define)
+           for frame in db.frames for signal in frame.signals):
         db.add_signal_defines("GenSigStartValue", 'FLOAT 0 100000000000')
 
     for frame in db.frames:
@@ -431,8 +434,9 @@ def dump(mydb, f, **options):
             canmatrix.utils.set_cycle_time_attribute(frame, "GenMsgCycleTime", db)
         for signal in frame.signals:
             canmatrix.utils.set_cycle_time_attribute(signal, "GenSigCycleTime", db)
-            if signal.phys2raw(None) != 0 and not db.signal_defines["GenSigStartValue"].defaultValue:
-                signal.add_attribute("GenSigStartValue", signal.phys2raw(None))
+            if "GenSigStartValue" in db.signal_defines:
+                if canmatrix.utils.start_value_is_exported(signal, db.signal_defines["GenSigStartValue"]):
+                    signal.add_attribute("GenSigStartValue", signal.phys2raw(None))
 
     # Frames
     for frame in db.frames:
