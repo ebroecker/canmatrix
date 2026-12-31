@@ -322,11 +322,20 @@ def from_dict(data, **_options):
                     offset=_exact(signal.get("offset", 0))
                 )
 
+                # the legacy non-native export writes unset bounds as the string
+                # 'None' (deliberate Altbau, see to_dict); read it back as unset
+                # instead of leaving the construction-time calculated defaults
                 if signal.get("min") is not None:
-                    new_signal.min = new_signal.float_factory(_exact(signal["min"]))
+                    if signal.get("min") == "None":
+                        new_signal.min = None
+                    else:
+                        new_signal.min = new_signal.float_factory(_exact(signal["min"]))
 
                 if signal.get("max") is not None:
-                    new_signal.max = new_signal.float_factory(_exact(signal["max"]))
+                    if signal.get("max") == "None":
+                        new_signal.max = None
+                    else:
+                        new_signal.max = new_signal.float_factory(_exact(signal["max"]))
 
                 if signal.get("unit", False):
                     new_signal.unit = signal["unit"]

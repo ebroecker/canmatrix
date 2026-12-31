@@ -65,6 +65,21 @@ def format_float(f):  # type: (typing.Any) -> str
     return s.upper()
 
 
+def _map_zero_bounds_to_none(signal):
+    # type: (Signal) -> None
+    """Apply the dbc [0|0] bounds convention on import.
+
+    dbc mandates numeric [min|max] in every SG_ line; dump() exports signals
+    without limits with 0 on the unset bound(s). Reading [0|0] back as None
+    (owner decision, #1119 round 5.5 point 3) keeps export/import roundtrips
+    consistent and matches common tool behavior. A genuinely intended [0|0]
+    range is indistinguishable from "unset" in dbc and is treated as unset.
+    """
+    if signal.min == 0 and signal.max == 0:
+        signal.min = None
+        signal.max = None
+
+
 # values of VFrameFormat, if the attribute is a number and no enumeration
 FRAME_FORMATS = {
     0: "StandardCAN",
@@ -284,7 +299,28 @@ def dump(in_db, f, **options):
 
     # the define has to exist before the attributes of the first signal are set
     start_value_define = db.signal_defines.get("GenSigStartValue")
-    if any(signal.phys2raw(None) != 0 or canmatrix.utils.start_value_is_exported(signal, start_value_define)
+    # Signals without min/max limits need two accommodations (owner decision,
+    # #1119 round 5.5 point 3):
+    # * dbc mandates numeric [min|max] bounds in every SG_ line, so an unset
+    #   bound is exported as 0 (SG_ writer below); load() maps [0|0] back to
+    #   None, which keeps the roundtrip consistent.
+    # * such signals get no GenSigStartValue export, consistent with the #1113
+    #   decision for the other formats (the attribute write is protected
+    #   transitively via utils.start_value_is_exported); they also never
+    #   trigger the define below.
+    signals_without_limits = [
+        signal for frame in db.frames for signal in frame.signals
+        if signal.min is None or signal.max is None
+    ]
+    if signals_without_limits:
+        logger.warning(
+            "dbc export: %d signal(s) without min/max limits are exported with 0 for the "
+            "unset bound(s) and get no GenSigStartValue export: %s",
+            len(signals_without_limits),
+            ", ".join(signal.name for signal in signals_without_limits[:5]))
+    if any(signal.min is not None and signal.max is not None
+           and (signal.phys2raw(None) != 0
+                or canmatrix.utils.start_value_is_exported(signal, start_value_define))
            for frame in db.frames for signal in frame.signals):
         db.add_signal_defines("GenSigStartValue", 'FLOAT 0 100000000000')
 
@@ -395,7 +431,11 @@ def dump(in_db, f, **options):
                              signal.is_little_endian,
                              sign))
             signal_line += " (%s,%s)" % (format_float(signal.factor), format_float(signal.offset))
-            signal_line += " [{}|{}]".format(format_float(signal.min), format_float(signal.max))
+            # dbc mandates numeric bounds; an unset min/max is exported as 0 (warning
+            # above) and mapped back to None on import, see _map_zero_bounds_to_none()
+            signal_line += " [{}|{}]".format(
+                format_float(signal.min if signal.min is not None else 0),
+                format_float(signal.max if signal.max is not None else 0))
             signal_line += ' "'
 
             if signal.unit is None:
@@ -762,6 +802,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                     if not temp_signal.is_little_endian:
                         # startbit of motorola coded signals are MSB in dbc
                         temp_signal.set_startbit(int(temp.group(2)), bitNumbering=1)
+                    _map_zero_bounds_to_none(temp_signal)
                     frame.add_signal(temp_signal)
     #                db.frames.addSignalToLastFrame(tempSig)
                 else:
@@ -818,6 +859,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                     if not temp_signal.is_little_endian:
                         # startbit of motorola coded signals are MSB in dbc
                         temp_signal.set_startbit(int(temp.group(3)), bitNumbering=1)
+                    _map_zero_bounds_to_none(temp_signal)
                     frame.add_signal(temp_signal)
 
                     if is_complex_multiplexed:

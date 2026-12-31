@@ -334,3 +334,26 @@ def test_export_non_native_keeps_none_min_max_string():
     assert signal["min"] == "None"
     assert signal["max"] == "None"
 
+def test_import_none_min_max_string_becomes_unset():
+    """Legacy roundtrip: the deliberate 'None' strings are read back as unset (None).
+
+    Before this fix the import crashed with InvalidOperation on the 'None'
+    string; simply skipping it would have silently kept the construction-time
+    calculated defaults (fabricated limits), so the string is mapped to None
+    (owner decision #1119 round 5.5, point 3 ripple).
+    """
+    matrix = CanMatrix()
+    frame = Frame(name="test_frame", size=6, arbitration_id=10)
+    frame.add_signal(Signal(name="no_bounds", size=8, min=None, max=None))
+    frame.add_signal(Signal(name="bounded", size=8, min=1, max=5))
+    matrix.add_frame(frame)
+
+    out_file = io.BytesIO()
+    canmatrix.formats.dump(matrix, out_file, "json", jsonExportAll=True)
+    reloaded = canmatrix.formats.loads_flat(out_file.getvalue(), "json")
+    signals = {s.name: s for s in reloaded.frames[0].signals}
+
+    assert signals["no_bounds"].min is None
+    assert signals["no_bounds"].max is None
+    assert signals["bounded"].min == 1
+    assert signals["bounded"].max == 5

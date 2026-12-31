@@ -95,7 +95,25 @@ def test_encode_signal():
     assert s10.phys2raw(s10.min) == 0
     assert s10.phys2raw(decimal.Decimal('0.005')) == 100
     assert s10.phys2raw(decimal.Decimal('0.003')) == 60
-    
+
+
+def test_phys2raw_without_min_max_limits():
+    """phys2raw() must not crash on signals without min/max limits.
+
+    Without limits there is no range to validate or clamp against, so the
+    value passes through unchecked (owner decision #1119 round 5.5, point 3;
+    needed because dbc import maps [0|0] bounds to None limits). Before the
+    fix both range checks raised TypeError on the None comparison.
+    """
+    s = Signal('signal', size=8, is_signed=False, min=None, max=None)
+    assert s.phys2raw() == 0
+    assert s.phys2raw(10) == 10
+    assert s.phys2raw(300) == 300  # no limits, no clamping, no warning
+
+    s2 = Signal('signal', size=8, factor=2, offset=1, min=None, max=None, initial_value=5)
+    assert s2.phys2raw() == 2  # (5 - 1) / 2
+
+
 def test_decode_signal():
     s1 = Signal('signal', size=8)
     assert s1.raw2phys(1) == 1

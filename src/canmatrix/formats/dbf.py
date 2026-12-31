@@ -333,8 +333,8 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 temp_array = temp_str.split(',')
                 (name, size, start_byte, start_bit, sign, max_val, min_val, byteorder,
                  offset, factor, unit, multiplex) = temp_array[0:12]
-                min_val = float_factory(min_val)
-                max_val = float_factory(max_val)
+                min_val = float_factory(min_val) if min_val.strip() else None
+                max_val = float_factory(max_val) if max_val.strip() else None
                 factor = float_factory(factor)
                 offset = float_factory(offset)
 
@@ -369,8 +369,8 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                         is_signed=is_signed,
                         factor=factor,
                         offset=offset,
-                        min=min_val * factor,
-                        max=max_val * factor,
+                        min=min_val * factor if min_val is not None else None,
+                        max=max_val * factor if max_val is not None else None,
                         unit=unit,
                         receivers=receiver,
                         is_float=is_float,
