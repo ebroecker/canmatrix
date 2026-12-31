@@ -58,8 +58,11 @@ clusterExporter = 1
 clusterImporter = 1
 
 
-# for typing only
-_Element = lxml.etree._Element
+# for typing only: without lxml stubs mypy cannot know the element API, so
+# elements are honestly typed as Any (same pattern as kcd/fibex, #1107).
+# The runtime class is kept separately for the isinstance() checks.
+_Element = typing.Any
+_LxmlElement = lxml.etree._Element
 _MultiplexId = typing.Union[str, int, None]
 _FloatFactory = typing.Callable[[typing.Any], typing.Any]
 
@@ -166,7 +169,7 @@ class Earxml:
             return self.xml_element_cache[shortname_path]
 
     def get_short_name(self, element):
-        # type: (_Element, str) -> str
+        # type: (_Element, typing.Optional[_Element]) -> str
         """Get element short name."""
         return self.sn_cache.get(element, "")
 
@@ -204,7 +207,7 @@ class Earxml:
         return children
 
     def get_element_name(self, parent):
-        # type: (_Element, str) -> str
+        # type: (_Element, typing.Optional[_Element]) -> str
         """Get element short name."""
         name = self.find('SHORT-NAME', parent)
         if name is not None and name.text is not None:
@@ -222,11 +225,11 @@ class Earxml:
             reference = self.find(tag_name + '-REF', parent)
             if reference is not None:
                 # ret = self.get_short_name_path(reference.text)
-                raise "use follow_ref!"
+                raise Exception("use follow_ref!")
         return ret
 
     def get_children(self, parent, tag_name):
-        # type: (_Element, str, str) -> typing.Sequence[_Element]
+        # type: (_Element, typing.Optional[_Element], str) -> typing.Sequence[_Element]
         if parent is None:
             return []
         ret = self.findall(tag_name, parent)
@@ -234,11 +237,11 @@ class Earxml:
             ret_list = self.findall(tag_name + '-REF', parent)
             ret = [self.get_short_name_path(item.text) for item in ret_list]
             if len(ret) > 0:
-                raise "use follow_all_ref!"
+                raise Exception("use follow_all_ref!")
         return ret
 
     def get_element_desc(self, element):
-        # type: (_Element, _DocRoot) -> str
+        # type: (_Element, _Element) -> str
         """Get element description from XML."""
         desc = self.get_child(element, "DESC")
         txt = None
@@ -346,7 +349,7 @@ class AutosarBasePlatformTypes():
 
     @classmethod
     def _get_reference_of_element(cls, element: _Element|str):
-        if isinstance(element, _Element):
+        if isinstance(element, _LxmlElement):
             return element.text
         else:
             return element
@@ -408,7 +411,7 @@ def create_sub_element(parent, element_name, text=None, dest=None):
     return sn
 
 def add_base_type(elements, signal):
-    # type: (_Element, Signal.Signal) -> str
+    # type: (_Element, Signal) -> str
     """Create the SW-BASE-TYPE of a signal if it does not exist yet, and return its name."""
     base_type, size = get_base_type_of_signal(signal)
     if not element_exists(elements, 'SW-BASE-TYPE', base_type):
@@ -441,7 +444,8 @@ def get_signal_paths(dbs):
     used = set()  # type: typing.Set[str]
     for db in dbs.values():
         for frame in db.frames:
-            for item in itertools.chain(frame.signals, frame.signalGroups):
+            # mypy joins Signal and SignalGroup to object here; both carry .name
+            for item in typing.cast(typing.Iterable[typing.Any], itertools.chain(frame.signals, frame.signalGroups)):
                 path = item.name
                 package = "FRAME_" + frame.name
                 while path in used:
@@ -475,7 +479,7 @@ def get_elements_for_path(ar_package, path):
 
 
 def get_base_type_of_signal(signal):
-    # type: (Signal.Signal) -> typing.Tuple[str, int]
+    # type: (Signal) -> typing.Tuple[str, int]
     """Get signal arxml-type and size based on the Signal properties."""
     if signal.is_float:
         if signal.size > 32:
@@ -1540,11 +1544,11 @@ def dump(dbs, f, **options):
 ###################################
 
 
-frames_cache = {}  # type: typing.Dict[_Element, Frame.Frame]
+frames_cache = {}  # type: typing.Dict[_Element, Frame]
 
 
 def get_signalgrp_and_signals(sys_signal, sys_signal_array, frame, group_id, ea):
-    # type: (_Element, typing.Sequence[_Element], Frame.Frame, int, str) -> None
+    # type: (_Element, typing.Sequence[_Element], typing.Union[Frame, Pdu], int, Earxml) -> None
     members = [ea.get_element_name(signal) for signal in sys_signal_array]
 
     # get data related to E2E-Protection
@@ -1576,7 +1580,7 @@ def get_signalgrp_and_signals(sys_signal, sys_signal_array, frame, group_id, ea)
 
 def decode_compu_method(compu_method, ea, float_factory, value_ranges=None):
     # type: (_Element, Earxml, _FloatFactory, typing.Optional[list]) -> typing.Tuple
-    values = {}
+    values = {}  # type: typing.Dict[typing.Any, typing.Any]
     factor = float_factory(1.0)
     offset = float_factory(0)
 
@@ -1606,7 +1610,7 @@ def decode_compu_method(compu_method, ea, float_factory, value_ranges=None):
 
         rational = ea.get_child(compu_scale, "COMPU-RATIONAL-COEFFS")
 
-        if rational is None and ll is not None and desc is not None and \
+        if rational is None and ll is not None and ul is not None and desc is not None and \
             canmatrix.utils.decode_number(ul.text,float_factory) == canmatrix.utils.decode_number(ll.text, float_factory):
             #####################################################################################################
             #####################################################################################################
@@ -1705,7 +1709,7 @@ def eval_type_of_signal(type_encoding, base_type, ea):
         is_float = False
     elif base_type is not None:
         is_float = False
-        if isinstance(base_type, _Element):
+        if isinstance(base_type, _LxmlElement):
             type_name = ea.get_element_name(base_type)
         else:
             type_name = base_type
@@ -1726,8 +1730,8 @@ def ar_byteorder_is_little(in_string):
 
 
 def get_signals(signal_array, frame, ea, multiplex_id, float_factory, bit_offset=0,
-                generated_update_bits_init_to_1: bool = False):
-    # type: (typing.Sequence[_Element], typing.Union[Frame.Frame, Pdu.Pdu], Earxml, int, typing.Callable, int) -> None
+                generated_update_bits_init_to_1=False):
+    # type: (typing.Sequence[_Element], typing.Union[Frame, Pdu], Earxml, typing.Optional[int], typing.Callable, int, bool) -> typing.List[Signal]
     """Add signals from xml to the Frame.
     ATTENTION: be careful if you plan to use bit_offset != 0.
                This will result in non-valid signal definitions (start-bit) in relation to the PDU.
@@ -1773,7 +1777,7 @@ def get_signals(signal_array, frame, ea, multiplex_id, float_factory, bit_offset
         if isignal is None:
             logger.debug(
                 'Frame %s, no isignal for %s found',
-                frame.name, ea.get_child(signal, "SHORT-NAME").text)
+                frame.name, ea.get_element_name(signal))
 
         receiver = []  # type: typing.List[str]
 
@@ -1813,7 +1817,9 @@ def get_signals(signal_array, frame, ea, multiplex_id, float_factory, bit_offset
                 if type_encoding is None:
                     type_encoding = "NONE"
             else:
-                type_encoding = ea.get_child(base_type, "BASE-TYPE-ENCODING").text
+                # a missing BASE-TYPE-ENCODING dereferences None here; that is
+                # caught by the except AttributeError below and defaults to "NONE"
+                type_encoding = typing.cast(typing.Any, ea.get_child(base_type, "BASE-TYPE-ENCODING")).text
                 base_type_name = ea.get_element_name(base_type)
         except AttributeError:
             type_encoding = "NONE"
@@ -1862,8 +1868,8 @@ def get_signals(signal_array, frame, ea, multiplex_id, float_factory, bit_offset
             # note: get_children with a nested path does not work on namespaced
             # arxml files (only the first path segment gets the namespace),
             # therefore collect the limits per DATA-CONSTR-RULE (#797)
-            lowers = []
-            uppers = []
+            lowers = []  # type: typing.List[typing.Any]
+            uppers = []  # type: typing.List[typing.Any]
             for rule in ea.get_children(data_constr, "DATA-CONSTR-RULE"):
                 lowers.extend(ea.find_children_by_path(rule, "INTERNAL-CONSTRS/LOWER-LIMIT"))
                 uppers.extend(ea.find_children_by_path(rule, "INTERNAL-CONSTRS/UPPER-LIMIT"))
@@ -2644,8 +2650,8 @@ def store_frame_timings(target_frame, cyclic_timing, event_timing, minimum_delay
 
 
 def get_frame(frame_triggering, ea, multiplex_translation, float_factory, headers_are_littleendian,
-              generated_update_bits_init_to_1: bool):
-    # type: (_Element, Earxml, dict, typing.Callable, bool) -> typing.Union[Frame.Frame, None]
+              generated_update_bits_init_to_1):
+    # type: (_Element, Earxml, dict, typing.Callable, bool, bool) -> typing.Union[Frame, None]
     global frames_cache
 
     def set_frame_trigger_attributes_to_frame(frame_triggering, _frame):
@@ -2668,6 +2674,11 @@ def get_frame(frame_triggering, ea, multiplex_translation, float_factory, header
 
     frame_elem = ea.follow_ref(frame_triggering, "FRAME-REF")
     frame_trig_name_elem = ea.get_child(frame_triggering, "SHORT-NAME")
+    if frame_trig_name_elem is None:
+        # a Frame-Triggering without SHORT-NAME has no usable name; warn + skip
+        # instead of crashing the whole import (importer pattern from #1113/#1119)
+        logger.warning("Frame-Triggering without SHORT-NAME, skipping it")
+        return None
     logger.debug("processing Frame-Trigger: %s", frame_trig_name_elem.text)
     arb_id = ea.get_child(frame_triggering, "IDENTIFIER")
     if arb_id is None:
@@ -2692,6 +2703,9 @@ def get_frame(frame_triggering, ea, multiplex_translation, float_factory, header
             set_frame_trigger_attributes_to_frame(frame_triggering, _f)
             return copy.deepcopy(_f)
         dlc_elem = ea.get_child(frame_elem, "FRAME-LENGTH")
+        if dlc_elem is None:
+            logger.warning("Frame %s without FRAME-LENGTH, skipping it", ea.get_element_name(frame_elem))
+            return None
         # pdu_mapping = ea.get_child(frame_elem, "PDU-TO-FRAME-MAPPING")
         # pdu = ea.follow_ref(pdu_mapping, "PDU-REF")  # SIGNAL-I-PDU
         pdu = ea.follow_ref(frame_elem, "PDU-REF")  # SIGNAL-I-PDU
@@ -2737,7 +2751,8 @@ def get_frame(frame_triggering, ea, multiplex_translation, float_factory, header
         dlc_elem = ea.get_child(pdu, "LENGTH")
         arbitration_id = _parse_integer(arb_id.text)
         new_frame = Frame(frame_trig_name_elem.text, arbitration_id=arbitration_id,
-                                    size=int(_parse_integer(dlc_elem.text) / 8))
+                                    # documented fallback for missing LENGTH: dlc = 8
+                                    size=int(_parse_integer(dlc_elem.text) / 8) if dlc_elem is not None else 8)
         if pdu is not None:
             new_frame.add_attribute("PduName", ea.get_short_name(pdu))
         new_frame.add_attribute("FrameTriggeringName", ea.get_short_name(frame_triggering))
@@ -2843,8 +2858,8 @@ def get_frame(frame_triggering, ea, multiplex_translation, float_factory, header
     return copy.deepcopy(new_frame)
 
 
-def update_frame_with_pdu_triggerings(frame, ea, frame_triggering, float_factory, generated_update_bits_init_to_1: bool):
-    # type: (Frame.Frame, Earxml, _Element, typing.Callable) -> None
+def update_frame_with_pdu_triggerings(frame, ea, frame_triggering, float_factory, generated_update_bits_init_to_1):
+    # type: (Frame, Earxml, _Element, typing.Callable, bool) -> None
     """Update frame with signals from PDU Triggerings."""
     pdu_trigs = ea.follow_all_ref(frame_triggering, "PDU-TRIGGERINGS-REF")
     if pdu_trigs is not None:
@@ -2864,14 +2879,16 @@ def update_frame_with_pdu_triggerings(frame, ea, frame_triggering, float_factory
                 )
 
             # signal_to_pdu_map = get_children(signal_to_pdu_maps, "I-SIGNAL-TO-I-PDU-MAPPING", arDict, ns)
-            get_signals(signal_to_pdu_maps, frame, ea, None, float_factory,
-                        generated_update_bits_init_to_1=generated_update_bits_init_to_1)  # todo BUG expects list, not item
+            # TODO(#1107): pre-existing "todo BUG expects list, not item" - fix semantics
+            # pending owner decision, see PR text
+            get_signals(signal_to_pdu_maps, frame, ea, None, float_factory,  # type: ignore[arg-type]
+                        generated_update_bits_init_to_1=generated_update_bits_init_to_1)
     else:
         logger.debug("Frame %s (assuming AR4.2) no PDU-TRIGGERINGS found", frame.name)
 
 
 def process_ecu(ecu_elem, ea):
-    # type: (_Element, Earxml) -> Ecu.Ecu
+    # type: (_Element, Earxml) -> Ecu
     connectors = ea.get_child(ecu_elem, "CONNECTORS")
     # diag_address = ea.get_child(ecu_elem, "DIAGNOSTIC-ADDRESS")
     # diag_response = ea.get_child(ecu_elem, "RESPONSE-ADDRESSS")
@@ -2896,7 +2913,7 @@ def process_ecu(ecu_elem, ea):
 
 
 def ecuc_extract_signal(signal_node, ea):
-    # type: (_Element, str) -> Signal.Signal
+    # type: (_Element, Earxml) -> Signal
     """Extract signal from ECUc file."""
     attributes = ea.findall("DEFINITION-REF", signal_node)  # type: typing.Sequence[_Element]
     start_bit = None
@@ -2920,7 +2937,10 @@ def ecuc_extract_signal(signal_node, ea):
             signal_type = attribute.getparent().find(".//" + ea.ns + "VALUE").text
         if attribute.text.endswith("ComTimeout"):
             timeout = _parse_integer(attribute.getparent().find(".//" + ea.ns + "VALUE").text)
-    return Signal(ea.get_element_name(signal_node), start_bit=start_bit, size=size,
+    # TODO(#1107): start_bit stays None when ComBitPosition is missing and
+    # Signal.get_startbit() crashes on None - fix semantics (0 default vs skip
+    # signal) pending owner decision, see PR text
+    return Signal(ea.get_element_name(signal_node), start_bit=start_bit, size=size,  # type: ignore[arg-type]
                             is_little_endian=is_little)
 
 
@@ -2947,7 +2967,7 @@ def extract_cm_from_ecuc(com_module, ea):
 
 def decode_ethernet_helper(ea, float_factory, generated_update_bits_init_to_1: bool):
     found_matrixes = {}
-    nodes = {}  # type: typing.Dict[_Element, Ecu.Ecu]
+    nodes = {}  # type: typing.Dict[_Element, Ecu]
 
     socket_connetions = ea.findall("SOCKET-CONNECTION-IPDU-IDENTIFIER")
     pdu_triggering_header_id_map = {}
@@ -3065,7 +3085,7 @@ def decode_ethernet_helper(ea, float_factory, generated_update_bits_init_to_1: b
 
                         ipdu_name = ea.get_element_name(ipdu)
                         logger.info("ETH PDU " + ipdu_name + " found")
-                        target_frame = Frame(name=ipdu_name, cycle_time=cycle_time, size=ipdu_length, endpoints=endpoint)
+                        target_frame = Frame(name=ipdu_name, cycle_time=cycle_time, size=ipdu_length, endpoints=endpoint)  # type: ignore[arg-type]  # TODO(#1107): single Endpoint passed where a sequence is annotated; Frame.endpoints is never read anywhere - single vs [endpoint] intent pending owner decision, see PR text
 
                         try:
                             target_frame.header_id = _parse_integer(header_id.text)
@@ -3102,7 +3122,10 @@ def decode_flexray_helper(ea, float_factory, generated_update_bits_init_to_1: bo
         physical_channels = ea.findall("FLEXRAY-PHYSICAL-CHANNEL", fc)
         for pc in physical_channels:
             db = CanMatrix()
-            db.is_flexray = True
+            # FlexRay specifics have no place in the CanMatrix/Frame model; they are
+            # attached as deliberate dynamic attributes (setattr keeps this honest
+            # for mypy without type: ignore)
+            setattr(db, "is_flexray", True)
             db.add_signal_defines("LongName", 'STRING')
             channel_name = ea.get_element_name(pc)
             found_matrixes[channel_name] = db
@@ -3118,9 +3141,9 @@ def decode_flexray_helper(ea, float_factory, generated_update_bits_init_to_1: bo
                 network_endpoints = pc.findall('.//' + ea.ns + "NETWORK-ENDPOINT")
                 frame_size = _parse_integer(ea.find_children_by_path(frame_element, "FRAME/FRAME-LENGTH")[0].text)
                 frame = Frame(size=frame_size, arbitration_id=frame_counter)
-                frame.slot_id = slot_id
-                frame.base_cycle = base_cycle
-                frame.repitition_cycle = frame_repetition_cycle.replace("CYCLE-REPETITION-", "")
+                setattr(frame, "slot_id", slot_id)
+                setattr(frame, "base_cycle", base_cycle)
+                setattr(frame, "repitition_cycle", frame_repetition_cycle.replace("CYCLE-REPETITION-", ""))
                 db.add_frame(frame)
                 for ipdu_triggering in ipdu_triggerings:
                     ipdu_triggering_name = ea.get_element_name(ipdu_triggering)
@@ -3147,7 +3170,7 @@ def decode_can_helper(ea, float_factory, ignore_cluster_info, generated_update_b
         ccs = ea.findall('CAN-CLUSTER') + ea.findall('J-1939-CLUSTER')
 
     headers_are_littleendian = containters_are_little_endian(ea)
-    nodes = {}  # type: typing.Dict[_Element, Ecu.Ecu]
+    nodes = {}  # type: typing.Dict[_Element, Ecu]
 
     for cc in ccs:  # type: _Element
         db = CanMatrix()
@@ -3273,7 +3296,7 @@ def get_sig_ipdu_nb(ea):
 
 
 def load(file, **options):
-    # type: (typing.IO, **typing.Any) -> typing.Dict[str, CanMatrix.CanMatrix]
+    # type: (typing.IO, **typing.Any) -> typing.Dict[str, CanMatrix]
 
     global frames_cache
     frames_cache = {}
