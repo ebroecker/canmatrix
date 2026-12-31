@@ -119,7 +119,6 @@ module = [
     "canmatrix.formats.ldf",
     "canmatrix.formats.odx",
     "canmatrix.formats.scapy",
-    "canmatrix.formats.sym",
     "canmatrix.formats.yaml",
 ]
 ignore_errors = true
