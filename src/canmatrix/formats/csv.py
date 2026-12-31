@@ -62,14 +62,14 @@ class CsvRow:
         self._row_dict[column] = value
 
     @property
-    def as_list(self):  # type: () -> typing.List[str]
+    def as_list(self):  # type: () -> typing.List[CsvDataType]
         # Generate list of single cells in the row till highest index (dictionary key)
         # Empty cells (non-existent keys) are generated as empty string
         return [self._row_dict[x]
                 for x in range(0, max(self._row_dict) + 1)]
 
     def to_csv(self, delimiter=','):  # type: (str) -> str
-        text = delimiter.join(self.as_list)
+        text = delimiter.join(self.as_list)  # type: ignore[arg-type]  # TODO(#1107): cells can be non-str (ints from xls_common.get_signal), join crashes on them - str() conversion would change public __str__, see PR open points
         return text.replace('\n', ' ')
 
     def __str__(self):  # type: () -> str
@@ -206,9 +206,9 @@ def dump(db, file_object, delimiter=',', **options):
                     col = head_top.__len__()
                     col = write_ecu_matrix(ecu_name_list, sig, frame, signal_row, col)
 
-                    if float(sig.min) != 0 or float(sig.max) != 1.0:
+                    if float(sig.min) != 0 or float(sig.max) != 1.0:  # type: ignore[arg-type]  # TODO(#1107): min/max can be None - export semantics undecided, see PR open points
                         back.insert(0, canmatrix.formats.xls_common.get_range(sig))
-                    elif float(sig.min) == 0 and float(sig.max) == 1.0:
+                    elif float(sig.min) == 0 and float(sig.max) == 1.0:  # type: ignore[arg-type]  # TODO(#1107): min/max can be None - export semantics undecided, see PR open points
                         back.insert(0, canmatrix.formats.xls_common.get_range(sig))
                     else:
                         back.insert(0, "")
@@ -243,9 +243,9 @@ def dump(db, file_object, delimiter=',', **options):
                 col = head_top.__len__()
                 col = write_ecu_matrix(ecu_name_list, sig, frame, signal_row, col)
 
-                if float(sig.min) != 0 or float(sig.max) != 1.0:
+                if float(sig.min) != 0 or float(sig.max) != 1.0:  # type: ignore[arg-type]  # TODO(#1107): min/max can be None - export semantics undecided, see PR open points
                     back.insert(0, canmatrix.formats.xls_common.get_range(sig))
-                elif float(sig.min) == 0 and float(sig.max) == 1.0:
+                elif float(sig.min) == 0 and float(sig.max) == 1.0:  # type: ignore[arg-type]  # TODO(#1107): min/max can be None - export semantics undecided, see PR open points
                     back.insert(0, canmatrix.formats.xls_common.get_range(sig))
                 else:
                     back.insert(0, "")
@@ -272,10 +272,10 @@ def dump(db, file_object, delimiter=',', **options):
     # loop over frames ends here
 
     import io
-    temp = io.TextIOWrapper(file_object, encoding='UTF-8', newline='')
+    text_wrapper = io.TextIOWrapper(file_object, encoding='UTF-8', newline='')
 
     try:
-        writer = csv.writer(temp, delimiter=delimiter)
+        writer = csv.writer(text_wrapper, delimiter=delimiter)
         for csv_row in csv_table:
             writer.writerow(csv_row.as_list)
         # else:
@@ -286,5 +286,5 @@ def dump(db, file_object, delimiter=',', **options):
     finally:
         # When TextIOWrapper is garbage collected, it closes the raw stream
         # unless the raw stream is detached first
-        temp.detach()
+        text_wrapper.detach()
 

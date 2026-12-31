@@ -143,9 +143,9 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 mode = ''
             else:
                 # the name can contain spaces, the comment starts with a quote
-                (bo_id, tem_s, signal_name, comment) = re.match(r'(\S+) (\S+) ([^"]+) (.*)', line).groups()
+                (bo_id, tem_s, signal_name, comment) = re.match(r'(\S+) (\S+) ([^"]+) (.*)', line).groups()  # type: ignore[union-attr]  # TODO(#1107): match can be None on malformed lines - guard vs loud crash undecided, see PR open points
                 comment = decode_comment(comment)
-                db.frame_by_id(_arbitration_id(bo_id, tem_s)).signal_by_name(
+                db.frame_by_id(_arbitration_id(bo_id, tem_s)).signal_by_name(  # type: ignore[union-attr]  # TODO(#1107): lookup can be None on inconsistent input - guard vs loud crash undecided, see PR open points
                     signal_name).add_comment(comment)
 
         if mode == 'BUDescription':
@@ -155,7 +155,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
             else:
                 (bu_name, comment) = line.split(' ', 1)
                 comment = decode_comment(comment)
-                db.ecu_by_name(bu_name).add_comment(comment)
+                db.ecu_by_name(bu_name).add_comment(comment)  # type: ignore[union-attr]  # TODO(#1107): lookup can be None on inconsistent input - guard vs loud crash undecided, see PR open points
 
         if mode == 'FrameDescription':
             if line.startswith(
@@ -173,7 +173,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 mode = ''
             else:
                 (bo_id, tem_s, attrib, value) = line.split(',', 3)
-                db.frame_by_id(_arbitration_id(bo_id, tem_s)).add_attribute(
+                db.frame_by_id(_arbitration_id(bo_id, tem_s)).add_attribute(  # type: ignore[union-attr]  # TODO(#1107): lookup can be None on inconsistent input - guard vs loud crash undecided, see PR open points
                     attrib.replace('"', ''),
                     value.replace('"', ''))
 
@@ -182,7 +182,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 mode = ''
             else:
                 (bu, attrib, value) = line.split(',', 2)
-                db.ecu_by_name(bu).add_attribute(
+                db.ecu_by_name(bu).add_attribute(  # type: ignore[union-attr]  # TODO(#1107): lookup can be None on inconsistent input - guard vs loud crash undecided, see PR open points
                     attrib.replace('"', ''), value.strip('"'))
 
         elif mode == 'ParamNetVal':
@@ -197,9 +197,9 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 mode = ''
             else:
                 (bo_id, tem_s, signal_name, attrib, value) = line.split(',', 4)
-                db.frame_by_id(_arbitration_id(bo_id, tem_s))\
-                    .signal_by_name(signal_name)\
-                    .add_attribute(attrib.replace('"', ''), value.strip('"'))
+                frame = db.frame_by_id(_arbitration_id(bo_id, tem_s))
+                frame.signal_by_name(signal_name).add_attribute(  # type: ignore[union-attr]  # TODO(#1107): lookup can be None on inconsistent input - guard vs loud crash undecided, see PR open points
+                    attrib.replace('"', ''), value.strip('"'))
 
         elif mode == 'ParamSig':
             if line.startswith("[END_PARAM_SIG]"):
@@ -481,8 +481,8 @@ def dump(mydb, f, **options):
                                             which_byte,
                                             int(signal.get_startbit(bit_numbering=1,
                                                                     start_little=True)) % 8,
-                                            sign) + '{},{}'.format(_format_number(float(signal.max) / float(signal.factor), rel_tol),
-                                                                   _format_number(float(signal.min) / float(signal.factor), rel_tol))
+                                            sign) + '{},{}'.format(_format_number(float(signal.max) / float(signal.factor), rel_tol),  # type: ignore[arg-type]  # TODO(#1107): min/max can be None - export semantics undecided, see PR open points
+                                                                   _format_number(float(signal.min) / float(signal.factor), rel_tol))  # type: ignore[arg-type]  # TODO(#1107): min/max can be None - export semantics undecided, see PR open points
 
             out_str += ",%d,%s,%s" % (signal.is_little_endian, signal.offset, signal.factor)
             multiplex = ""
