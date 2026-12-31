@@ -59,6 +59,11 @@ def decode_cycle_time(value):  # type: (typing.Any) -> int
 def start_value_is_exported(signal, define):
     # type: (typing.Any, typing.Any) -> bool
     """Check if the start value needs an attribute, because an import would not get it otherwise."""
+    if signal.min is None or signal.max is None:
+        # without limits there is no range to validate the start value against;
+        # decision #1107: no start value is exported for such signals (phys2raw()
+        # would crash on the None limits)
+        return False
     raw_value = signal.phys2raw(None)
     if signal.initial_value == raw_value == 0 and "GenSigStartValue" in signal.attributes:
         # nobody set the start value, so the attribute is kept

@@ -3,6 +3,7 @@ import io
 
 import canmatrix
 import canmatrix.formats
+import canmatrix.formats.csv
 
 
 def test_csv_keeps_standard_and_extended_frame_with_same_id():
@@ -41,3 +42,40 @@ def test_csv_keeps_frame_without_signals():
     assert row[header.index("Frame Name")] == "Empty"
     assert row[header.index("A")] == "s"
     assert len(row) == len(header)
+
+
+def _csv_range_cells(text, signal_name):
+    """Range column cells of all CSV rows that contain the signal name."""
+    rows = [line.split(",") for line in text.splitlines()]
+    range_col = rows[0].index("Name / Phys. Range")
+    return [row[range_col] for row in rows[1:] if signal_name in row]
+
+
+def test_csv_export_min_max_none_and_set():
+    db = canmatrix.CanMatrix()
+    frame = canmatrix.Frame("Frame", arbitration_id=0x100, size=8)
+    # explicit None: the attrs defaults do not run, min/max stay None (the crash case)
+    frame.add_signal(canmatrix.Signal("NoRange", start_bit=0, size=8, min=None, max=None))
+    frame.add_signal(canmatrix.Signal("NoRangeWithValues", start_bit=8, size=8, min=None, max=None,
+                                      values={0: "Off", 1: "On"}))
+    frame.add_signal(canmatrix.Signal("WithRange", start_bit=16, size=8, min=1, max=5))
+    db.add_frame(frame)
+    out = io.BytesIO()
+    canmatrix.formats.dump(db, out, "csv")  # crashed with TypeError on float(None) before
+    text = out.getvalue().decode("utf-8")
+    # decision #1107: not specified -> empty cell, no calc_min()/calc_max() fallback
+    assert _csv_range_cells(text, "NoRange") == [""]
+    assert _csv_range_cells(text, "NoRangeWithValues") == ["", ""]  # one row per value
+    # regression: set min/max are exported unchanged
+    assert _csv_range_cells(text, "WithRange") == ["1..5"]
+
+
+def test_csv_row_to_csv_with_int_cells():
+    row = canmatrix.formats.csv.CsvRow()
+    row += ["text", 42, 7]
+    assert row.to_csv() == "text,42,7"
+    assert str(row) == "text,42,7"
+    sparse = canmatrix.formats.csv.CsvRow()
+    sparse.write(0, "a")
+    sparse.write(2, "b")
+    assert sparse.to_csv() == "a,,b"

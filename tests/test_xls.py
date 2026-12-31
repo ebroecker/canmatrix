@@ -147,3 +147,38 @@ def test_start_value_cell_without_number(cell):
     signal = canmatrix.Signal("Signal", size=8, initial_value=3)
     canmatrix.formats.xls_common.set_initial_value(signal, cell)
     assert signal.initial_value == 3
+
+
+def test_xls_common_min_max_helpers():
+    no_range = canmatrix.Signal("noRange", size=8, min=None, max=None)
+    assert canmatrix.formats.xls_common.get_range_or_empty(no_range) == ""
+    assert canmatrix.formats.xls_common.min_max_or_empty(no_range) == ("", "")
+
+    partial = canmatrix.Signal("partial", size=8, min=None, max=5)
+    assert canmatrix.formats.xls_common.get_range_or_empty(partial) == ""
+    assert canmatrix.formats.xls_common.min_max_or_empty(partial) == ("", partial.max)
+
+    with_range = canmatrix.Signal("withRange", size=8, min=1, max=5)
+    assert canmatrix.formats.xls_common.get_range_or_empty(with_range) == "1..5"
+    assert canmatrix.formats.xls_common.min_max_or_empty(with_range) == (with_range.min, with_range.max)
+
+
+def test_xls_export_min_max_none_and_set(tmp_path):
+    xlrd = pytest.importorskip("xlrd")
+    db = canmatrix.CanMatrix()
+    frame = canmatrix.Frame("Frame", arbitration_id=0x100, size=8)
+    # explicit None: the attrs defaults do not run, min/max stay None (the crash case)
+    frame.add_signal(canmatrix.Signal("NoRange", start_bit=0, size=8, min=None, max=None))
+    frame.add_signal(canmatrix.Signal("WithRange", start_bit=8, size=8, min=1, max=5))
+    db.add_frame(frame)
+    path = str(tmp_path / "out.xls")
+    canmatrix.formats.dumpp({"": db}, path)  # crashed with TypeError on float(None) before
+
+    book = xlrd.open_workbook(path)
+    sheet = book.sheet_by_index(0)
+    cells = [sheet.cell_value(row, col) for row in range(sheet.nrows) for col in range(sheet.ncols)]
+    assert "NoRange" in cells
+    # decision #1107: not specified -> empty cell; only the signal with set min/max
+    # gets a range cell, and it is unchanged
+    range_cells = [cell for cell in cells if ".." in str(cell)]
+    assert range_cells == ["1..5"]

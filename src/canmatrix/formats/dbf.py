@@ -33,6 +33,7 @@ import typing
 from builtins import *
 
 import canmatrix.utils
+import canmatrix.formats.xls_common
 from canmatrix.Frame import Frame
 from canmatrix.Signal import Signal
 from canmatrix._canmatrix import CanMatrix
@@ -143,10 +144,22 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 mode = ''
             else:
                 # the name can contain spaces, the comment starts with a quote
-                (bo_id, tem_s, signal_name, comment) = re.match(r'(\S+) (\S+) ([^"]+) (.*)', line).groups()  # type: ignore[union-attr]  # TODO(#1107): match can be None on malformed lines - guard vs loud crash undecided, see PR open points
+                match = re.match(r'(\S+) (\S+) ([^"]+) (.*)', line)
+                if match is None:
+                    logger.warning("dbf import: skipping malformed SignalDescription line %r", line)
+                    continue
+                (bo_id, tem_s, signal_name, comment) = match.groups()
                 comment = decode_comment(comment)
-                db.frame_by_id(_arbitration_id(bo_id, tem_s)).signal_by_name(  # type: ignore[union-attr]  # TODO(#1107): lookup can be None on inconsistent input - guard vs loud crash undecided, see PR open points
-                    signal_name).add_comment(comment)
+                frame = db.frame_by_id(_arbitration_id(bo_id, tem_s))
+                if frame is None:
+                    logger.warning("dbf import: SignalDescription for unknown frame %s %s, skipping", bo_id, tem_s)
+                    continue
+                signal = frame.signal_by_name(signal_name)
+                if signal is None:
+                    logger.warning("dbf import: SignalDescription for unknown signal %r in frame %s %s, skipping",
+                                   signal_name, bo_id, tem_s)
+                    continue
+                signal.add_comment(comment)
 
         if mode == 'BUDescription':
             if line.startswith(
@@ -155,7 +168,11 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
             else:
                 (bu_name, comment) = line.split(' ', 1)
                 comment = decode_comment(comment)
-                db.ecu_by_name(bu_name).add_comment(comment)  # type: ignore[union-attr]  # TODO(#1107): lookup can be None on inconsistent input - guard vs loud crash undecided, see PR open points
+                ecu = db.ecu_by_name(bu_name)
+                if ecu is None:
+                    logger.warning("dbf import: BUDescription for unknown ECU %r, skipping", bu_name)
+                    continue
+                ecu.add_comment(comment)
 
         if mode == 'FrameDescription':
             if line.startswith(
@@ -173,17 +190,22 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 mode = ''
             else:
                 (bo_id, tem_s, attrib, value) = line.split(',', 3)
-                db.frame_by_id(_arbitration_id(bo_id, tem_s)).add_attribute(  # type: ignore[union-attr]  # TODO(#1107): lookup can be None on inconsistent input - guard vs loud crash undecided, see PR open points
-                    attrib.replace('"', ''),
-                    value.replace('"', ''))
+                frame = db.frame_by_id(_arbitration_id(bo_id, tem_s))
+                if frame is None:
+                    logger.warning("dbf import: ParamMsgVal for unknown frame %s %s, skipping", bo_id, tem_s)
+                    continue
+                frame.add_attribute(attrib.replace('"', ''), value.replace('"', ''))
 
         elif mode == 'ParamNodeVal':
             if line.startswith("[END_PARAM_NODE_VAL]"):
                 mode = ''
             else:
                 (bu, attrib, value) = line.split(',', 2)
-                db.ecu_by_name(bu).add_attribute(  # type: ignore[union-attr]  # TODO(#1107): lookup can be None on inconsistent input - guard vs loud crash undecided, see PR open points
-                    attrib.replace('"', ''), value.strip('"'))
+                ecu = db.ecu_by_name(bu)
+                if ecu is None:
+                    logger.warning("dbf import: ParamNodeVal for unknown ECU %r, skipping", bu)
+                    continue
+                ecu.add_attribute(attrib.replace('"', ''), value.strip('"'))
 
         elif mode == 'ParamNetVal':
             if line.startswith("[END_PARAM_NET_VAL]"):
@@ -198,8 +220,15 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
             else:
                 (bo_id, tem_s, signal_name, attrib, value) = line.split(',', 4)
                 frame = db.frame_by_id(_arbitration_id(bo_id, tem_s))
-                frame.signal_by_name(signal_name).add_attribute(  # type: ignore[union-attr]  # TODO(#1107): lookup can be None on inconsistent input - guard vs loud crash undecided, see PR open points
-                    attrib.replace('"', ''), value.strip('"'))
+                if frame is None:
+                    logger.warning("dbf import: ParamSigVal for unknown frame %s %s, skipping", bo_id, tem_s)
+                    continue
+                signal = frame.signal_by_name(signal_name)
+                if signal is None:
+                    logger.warning("dbf import: ParamSigVal for unknown signal %r in frame %s %s, skipping",
+                                   signal_name, bo_id, tem_s)
+                    continue
+                signal.add_attribute(attrib.replace('"', ''), value.strip('"'))
 
         elif mode == 'ParamSig':
             if line.startswith("[END_PARAM_SIG]"):
@@ -425,7 +454,12 @@ def dump(mydb, f, **options):
                 signal.factor = 1
     # the define has to exist before the attributes of the first signal are set
     start_value_define = db.signal_defines.get("GenSigStartValue")
-    if any(signal.phys2raw(None) != 0 or canmatrix.utils.start_value_is_exported(signal, start_value_define)
+    # signals without min/max limits are skipped: phys2raw() cannot validate against
+    # None limits, and per decision #1107 they get no start value export (the attribute
+    # write below is protected transitively via utils.start_value_is_exported)
+    if any(signal.min is not None and signal.max is not None
+           and (signal.phys2raw(None) != 0
+                or canmatrix.utils.start_value_is_exported(signal, start_value_define))
            for frame in db.frames for signal in frame.signals):
         db.add_signal_defines("GenSigStartValue", 'FLOAT 0 100000000000')
 
@@ -480,13 +514,19 @@ def dump(mydb, f, **options):
             # max / factor is rarely exact (0.7 / 0.1 == 6.999999999999999): a few ulp (~2e-16 each) of slack
             rel_tol = 0 if signal.factor == 1 else 1e-15
 
+            # min/max not specified (None) -> empty cell each, no calc_min()/calc_max()
+            # fallback (decision #1107); min and max are separate cells here, so each
+            # is empty independently
+            min_value, max_value = canmatrix.formats.xls_common.min_max_or_empty(signal)
+            max_cell = _format_number(float(max_value) / float(signal.factor), rel_tol) if max_value != "" else ""
+            min_cell = _format_number(float(min_value) / float(signal.factor), rel_tol) if min_value != "" else ""
+
             out_str += "[START_SIGNALS] " + signal.name \
                        + ",%d,%d,%d,%c," % (signal.size,
                                             which_byte,
                                             int(signal.get_startbit(bit_numbering=1,
                                                                     start_little=True)) % 8,
-                                            sign) + '{},{}'.format(_format_number(float(signal.max) / float(signal.factor), rel_tol),  # type: ignore[arg-type]  # TODO(#1107): min/max can be None - export semantics undecided, see PR open points
-                                                                   _format_number(float(signal.min) / float(signal.factor), rel_tol))  # type: ignore[arg-type]  # TODO(#1107): min/max can be None - export semantics undecided, see PR open points
+                                            sign) + '{},{}'.format(max_cell, min_cell)
 
             out_str += ",%d,%s,%s" % (signal.is_little_endian, signal.offset, signal.factor)
             multiplex = ""

@@ -1,6 +1,7 @@
 import canmatrix.formats.dbc
 import decimal
 import io
+import logging
 import textwrap
 import pytest
 
@@ -509,3 +510,122 @@ def test_changed_start_value(default):
     canmatrix.formats.dump(db, outdbf, "dbf")
     db2 = canmatrix.formats.load_flat(io.BytesIO(outdbf.getvalue()), "dbf")
     assert [signal.initial_value for signal in db2.frames[0].signals] == [0, 10, 42]
+
+
+def _dbf_signal_fields(content, signal_name):
+    """Fields of the [START_SIGNALS] line of a signal: name, size, start byte,
+    start bit, sign, max, min, byteorder, offset, factor, unit, multiplex, ..."""
+    prefix = "[START_SIGNALS] " + signal_name + ","
+    line = next(line for line in content.splitlines() if line.startswith(prefix))
+    return line[len("[START_SIGNALS] "):].split(",")
+
+
+def test_dbf_export_min_max_none_and_set():
+    db = CanMatrix()
+    frame = Frame("frame", arbitration_id=ArbitrationId(id=0x123), size=8)
+    # explicit None: the attrs defaults do not run, min/max stay None (the crash case)
+    frame.add_signal(Signal("NoRange", start_bit=0, size=8, is_signed=False, min=None, max=None))
+    frame.add_signal(Signal("WithRange", start_bit=8, size=8, is_signed=False, min=1, max=5))
+    db.add_frame(frame)
+
+    outdbf = io.BytesIO()
+    canmatrix.formats.dump(db, outdbf, "dbf")  # crashed with TypeError on float(None) before
+    content = outdbf.getvalue().decode("iso-8859-1")
+
+    # decision #1107: not specified -> empty cell each (max is field 5, min field 6)
+    no_range = _dbf_signal_fields(content, "NoRange")
+    assert (no_range[5], no_range[6]) == ("", "")
+    # regression: set min/max are exported unchanged
+    with_range = _dbf_signal_fields(content, "WithRange")
+    assert (with_range[5], with_range[6]) == ("5", "1")
+
+
+_DBF_HEADER = (u"[PROTOCOL] CAN\n"
+               u"[NODE] testBU\n"
+               u"[START_MSG] knownFrame,291,8,1,1,S,testBU\n"
+               u"[START_SIGNALS] sig,8,1,0,U,255,0,1,0,1,,,\n"
+               u"[END_MSG]\n")
+
+
+def _load_dbf_with_warnings(text, caplog):
+    with caplog.at_level(logging.WARNING):
+        return canmatrix.formats.load_flat(io.BytesIO(text.encode("iso-8859-1")), "dbf")
+
+
+def test_dbf_import_unknown_frame_warns_and_continues(caplog):
+    db = _load_dbf_with_warnings(_DBF_HEADER + textwrap.dedent(u'''\
+        [START_DESC]
+        [START_DESC_SIG]
+        999 S sig "comment for unknown frame";
+        291 S sig "good signal comment";
+        [END_DESC_SIG]
+        [END_DESC]
+        [START_PARAM_VAL]
+        [START_PARAM_MSG_VAL]
+        999,S,"frameAttr","1"
+        291,S,"goodAttr","2"
+        [END_PARAM_MSG_VAL]
+        [END_PARAM_VAL]
+        '''), caplog)
+    assert "unknown frame" in caplog.text
+    frame = db.frame_by_name("knownFrame")
+    assert frame.signal_by_name("sig").comment == "good signal comment"
+    assert frame.attributes["goodAttr"] == "2"
+    assert "frameAttr" not in frame.attributes
+
+
+def test_dbf_import_unknown_ecu_warns_and_continues(caplog):
+    db = _load_dbf_with_warnings(_DBF_HEADER + textwrap.dedent(u'''\
+        [START_DESC]
+        [START_DESC_NODE]
+        unknownEcu "comment for unknown ECU";
+        testBU "good ecu comment";
+        [END_DESC_NODE]
+        [END_DESC]
+        [START_PARAM_VAL]
+        [START_PARAM_NODE_VAL]
+        unknownEcu,"nodeAttr","1"
+        testBU,"goodNodeAttr","2"
+        [END_PARAM_NODE_VAL]
+        [END_PARAM_VAL]
+        '''), caplog)
+    assert "unknown ECU" in caplog.text
+    ecu = db.ecu_by_name("testBU")
+    assert ecu.comment == "good ecu comment"
+    assert ecu.attributes["goodNodeAttr"] == "2"
+    assert "nodeAttr" not in ecu.attributes
+
+
+def test_dbf_import_unknown_signal_warns_and_continues(caplog):
+    db = _load_dbf_with_warnings(_DBF_HEADER + textwrap.dedent(u'''\
+        [START_DESC]
+        [START_DESC_SIG]
+        291 S unknownSig "comment for unknown signal";
+        291 S sig "good signal comment";
+        [END_DESC_SIG]
+        [END_DESC]
+        [START_PARAM_VAL]
+        [START_PARAM_SIG_VAL]
+        291,S,unknownSig,"sigAttr","1"
+        291,S,sig,"goodSigAttr","2"
+        [END_PARAM_SIG_VAL]
+        [END_PARAM_VAL]
+        '''), caplog)
+    assert "unknown signal" in caplog.text
+    signal = db.frame_by_name("knownFrame").signal_by_name("sig")
+    assert signal.comment == "good signal comment"
+    assert signal.attributes["goodSigAttr"] == "2"
+    assert "sigAttr" not in signal.attributes
+
+
+def test_dbf_import_malformed_signal_description_warns_and_continues(caplog):
+    db = _load_dbf_with_warnings(_DBF_HEADER + textwrap.dedent(u'''\
+        [START_DESC]
+        [START_DESC_SIG]
+        garbage
+        291 S sig "good signal comment";
+        [END_DESC_SIG]
+        [END_DESC]
+        '''), caplog)
+    assert "malformed SignalDescription line" in caplog.text
+    assert db.frame_by_name("knownFrame").signal_by_name("sig").comment == "good signal comment"

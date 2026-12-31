@@ -25,6 +25,7 @@ import logging
 import typing
 from builtins import *
 
+import canmatrix
 from canmatrix._canmatrix import matrix_class
 
 logger = logging.getLogger(__name__)
@@ -85,6 +86,29 @@ def _format_number(number):
 def get_range(sig):
     # type: (canmatrix.Signal) -> str
     return _format_number(sig.min) + ".." + _format_number(sig.max)
+
+
+def get_range_or_empty(sig):
+    # type: (canmatrix.Signal) -> str
+    """Physical range "min..max", or "" when min or max is not specified (None).
+
+    Decision #1107: a missing min/max means "not specified" and is exported as
+    an empty cell; deliberately no calc_min()/calc_max() fallback here. The
+    attrs defaults already compute values at construction time when wanted, and
+    a computed value in the export would suggest the user had defined it."""
+    if sig.min is None or sig.max is None:
+        return ""
+    return get_range(sig)
+
+
+def min_max_or_empty(sig):
+    # type: (canmatrix.Signal) -> typing.Tuple[typing.Any, typing.Any]
+    """(min, max) with unspecified (None) values replaced by "" (decision #1107).
+
+    For formats that export min and max as separate cells (dbf), where each
+    cell is empty independently. Callers must not pass the "" cells to numeric
+    operations; check for "" first."""
+    return ("" if sig.min is None else sig.min, "" if sig.max is None else sig.max)
 
 
 def set_range(signal, mini, maxi, additional_columns):
