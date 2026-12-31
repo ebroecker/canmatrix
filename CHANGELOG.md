@@ -13,6 +13,8 @@
 - `CsvRow.to_csv()`/`__str__` (csv export) no longer crash on rows with non-string cells (e.g. int cells from `xls_common.get_signal()`); cells are converted with `str()` (#1107).
 - dbf import no longer crashes with `AttributeError` on inconsistent entries (description/attribute blocks referring to unknown frames, ECUs or signals, or malformed description lines); it logs a warning and skips the entry instead (#1107).
 - kcd and xlsx export of a signal whose `min`/`max` is explicitly `None` no longer crashes with `TypeError`: the bounds are omitted/empty (no fallback to calculated values), consistent with the csv/xls/dbf decision from #1113; in kcd an explicitly set `max` of 0 is preserved even when `min` is unspecified (#1107).
+- fibex export of a frame marked as SecOC message (`SC_Message=yes`) no longer crashes with `TypeError` when the `SCP_AuthInfoTxLength`/`SCP_FreshnessValueTxLength` define or its default is missing: it logs a warning naming the frame and the define and skips the affected attribute/byte-length adjustment instead (#1107).
+- fibex multiplex export: the DYNAMIC-PART/STATIC-PART short names now follow the file convention (the element ID) instead of naming an arbitrary signal via a stale loop variable, and frames with an invalid multiplexer configuration are skipped with a `logging.warning` instead of exporting a partial multiplexer (#1107).
 
 ## 1.4.0
 

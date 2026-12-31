@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import io
+import logging
 import os
 import re
 from decimal import Decimal
@@ -615,3 +616,94 @@ def test_fibex_load_multiplexed_frame_with_positions_in_segment():
     loaded = canmatrix.formats.loads_flat(lxml_etree.tostring(root), "fibex").frames[0]
 
     assert _layout(loaded) == _layout(frame)
+
+
+def _fibex_secoc_frame():
+    frame = canmatrix.Frame("Sec", arbitration_id=canmatrix.ArbitrationId(2), size=8)
+    frame.add_signal(canmatrix.Signal("S", size=8))
+    frame.add_attribute("SC_Message", "yes")
+    return frame
+
+
+def _fibex_export(db):
+    out = io.BytesIO()
+    canmatrix.formats.dump(db, out, "fibex")
+    return out.getvalue().decode("utf-8")
+
+
+def test_fibex_secoc_missing_define_warns_and_skips(caplog):
+    lxml_etree = pytest.importorskip("lxml.etree")
+    db = CanMatrix()
+    db.add_frame(_fibex_secoc_frame())
+    with caplog.at_level(logging.WARNING):
+        xml = _fibex_export(db)  # crashed with TypeError on int(None) before #1107 round 4
+    assert "Sec" in caplog.text and "SCP_AuthInfoTxLength" in caplog.text
+    assert "SCP_FreshnessValueTxLength" in caplog.text
+    # byte-length adjustment skipped, SecOC attributes not written
+    root = lxml_etree.fromstring(xml.encode("utf-8"))
+    assert not root.xpath("//*[local-name()='AUTH-INFO-TX-LENGTH']")
+    assert not root.xpath("//*[local-name()='FRESHNESS-VALUE-TX-LENGTH']")
+    assert [e.text for e in root.xpath("//*[local-name()='BYTE-LENGTH']")] == ["8", "8", "8"]
+
+
+def test_fibex_secoc_define_without_default_warns_and_skips(caplog):
+    pytest.importorskip("lxml.etree")
+    db = CanMatrix()
+    db.add_frame(_fibex_secoc_frame())
+    db.add_frame_defines("SCP_AuthInfoTxLength", "INT 0 255")
+    db.add_frame_defines("SCP_FreshnessValueTxLength", "INT 0 255")
+    with caplog.at_level(logging.WARNING):
+        xml = _fibex_export(db)  # crashed with TypeError on int(None) before #1107 round 4
+    assert "SCP_AuthInfoTxLength" in caplog.text
+    assert "AUTH-INFO-TX-LENGTH" not in xml
+
+
+def test_fibex_secoc_with_defaults_unchanged(caplog):
+    lxml_etree = pytest.importorskip("lxml.etree")
+    db = CanMatrix()
+    db.add_frame(_fibex_secoc_frame())
+    db.add_frame_defines("SCP_AuthInfoTxLength", "INT 0 255")
+    db.add_define_default("SCP_AuthInfoTxLength", "32")
+    db.add_frame_defines("SCP_FreshnessValueTxLength", "INT 0 255")
+    db.add_define_default("SCP_FreshnessValueTxLength", "16")
+    with caplog.at_level(logging.WARNING):
+        xml = _fibex_export(db)
+    assert caplog.text == ""
+    root = lxml_etree.fromstring(xml.encode("utf-8"))
+    assert [e.text for e in root.xpath("//*[local-name()='AUTH-INFO-TX-LENGTH']")] == ["32"]
+    # PDU byte length adjusted (8 - (32+16)//8 = 2), SecOC PDU and FRAME keep frame.size
+    assert sorted(e.text for e in root.xpath("//*[local-name()='BYTE-LENGTH']")) == ["2", "8", "8"]
+
+
+def _fibex_mux_frame(with_dynamic=True):
+    frame = canmatrix.Frame("F", arbitration_id=canmatrix.ArbitrationId(1), size=8)
+    frame.add_signal(canmatrix.Signal("Mux", start_bit=0, size=4, multiplex="Multiplexor"))
+    if with_dynamic:
+        frame.add_signal(canmatrix.Signal("Dyn", start_bit=8, size=8, multiplex=0))
+    frame.add_signal(canmatrix.Signal("Stat", start_bit=16, size=8))
+    return frame
+
+
+def test_fibex_invalid_multiplexer_warns_and_skips(caplog):
+    lxml_etree = pytest.importorskip("lxml.etree")
+    db = CanMatrix()
+    db.add_frame(_fibex_mux_frame(with_dynamic=False))
+    with caplog.at_level(logging.WARNING):
+        xml = _fibex_export(db)  # previously exported a partial multiplexer after a print warning
+    assert "invalid multiplexer" in caplog.text and "F" in caplog.text
+    root = lxml_etree.fromstring(xml.encode("utf-8"))
+    assert not root.xpath("//*[local-name()='MULTIPLEXER']")
+    assert root.xpath("//*[local-name()='PDU']")  # the PDU itself is still exported
+
+
+def test_fibex_multiplex_part_short_names_match_ids():
+    lxml_etree = pytest.importorskip("lxml.etree")
+    db = CanMatrix()
+    db.add_frame(_fibex_mux_frame())
+    root = lxml_etree.fromstring(_fibex_export(db).encode("utf-8"))
+    for part_name in ("DYNAMIC-PART", "STATIC-PART"):
+        part = root.xpath("//*[local-name()='%s']" % part_name)[0]
+        short_name = part.xpath("./*[local-name()='SHORT-NAME']")[0].text
+        # owner decision #1107 round 4: container elements use their ID as
+        # SHORT-NAME; previously a stale loop variable named an arbitrary signal
+        assert short_name == part.get("ID")

@@ -61,7 +61,8 @@ class ParsingError(Exception):
         super(ParsingError, self).__init__(self.message)
 
     def __str__(self):  # type: () -> str
-        return self.message
+        # __attrs_post_init__ always formats message into a str
+        return typing.cast(str, self.message)
 
 
 @attr.s
@@ -371,7 +372,7 @@ Title=\"{}\"
                             if not mux_out.endswith('h'):
                                 mux_out += ' '
                             if i in mux_signal.comments:
-                                comment = mux_signal.comments.get(i)
+                                comment = mux_signal.comments[i]
                                 if len(comment) > 0:
                                     mux_out += '\t// ' + comment
                             mux_out += "\n"
@@ -456,9 +457,9 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
     signal_definitions = get_signal_definitions(content.decode(sym_import_encoding))
     f = io.BytesIO(content)
 
-    for line_count, line in enumerate(f, 1):
+    for line_count, raw_line in enumerate(f, 1):
         try:
-            line = line.decode(sym_import_encoding).strip()
+            line = raw_line.decode(sym_import_encoding).strip()
             # ignore empty line:
             if line.__len__() == 0:
                 continue
@@ -512,16 +513,26 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                     db.add_value_table(val_table_name, temp_val_table)
 
             elif mode in {Mode.send, Mode.sendReceive, Mode.receive}:
+                # frame is created by the preceding [frame] header line; mypy
+                # cannot track this across loop iterations. On malformed input
+                # (signal/property line before any header) frame is still None
+                # and the resulting AttributeError is caught by the per-line
+                # handler below and recorded in db.load_errors (unchanged).
+                frame = typing.cast(Frame, frame)
                 if line.startswith('['):
-                    multiplexor = None
+                    multiplexor = None  # type: typing.Optional[int]
                     # found new frame:
                     if frame_name != line.replace('[', '').replace(']', '').replace('"', '').strip():
                         frame_name = line.replace('[', '').replace(']', '').replace('"', '').strip()
                         # TODO: CAMPid 939921818394902983238
                         if frame is not None:
                             if len(frame.mux_names) > 0:
-                                frame.signal_by_name(
-                                    frame.name + "_MUX").values = frame.mux_names
+                                # TODO(#1107): signal_by_name can return None here when a
+                                # Mux line failed after registering mux_names; the per-line
+                                # handler below contains the AttributeError (frame dropped,
+                                # error recorded) -- semantics pending owner decision, see PR.
+                                mux_signal = frame.signal_by_name(frame.name + "_MUX")
+                                mux_signal.values = frame.mux_names  # type: ignore[union-attr]
                             db.add_frame(frame)
 
                         frame = Frame(frame_name)
@@ -587,22 +598,22 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                     signal_length = int(temp_array[index_offset + 1].split(',')[1])
                     intel = True
                     unit = ""
-                    factor = 1
+                    factor = 1  # type: typing.Union[int, str]
                     max_value = None
                     min_value = None
                     long_name = None
                     start_value = None
-                    offset = 0
+                    offset = 0  # type: typing.Union[int, str]
                     value_table_name = None
                     hexadecimal_output = False
                     display_decimal_places = None
 
                     if tmp_mux == "Mux":
-                        multiplexor = temp_array[2]
-                        if multiplexor[-1] == 'h':
-                            multiplexor = int(multiplexor[:-1], 16)
+                        multiplexor_str = temp_array[2]
+                        if multiplexor_str[-1] == 'h':
+                            multiplexor = int(multiplexor_str[:-1], 16)
                         else:
-                            multiplexor = int(multiplexor)
+                            multiplexor = int(multiplexor_str)
                         if multiplexor in frame.mux_names:
                             raise DuplicateMuxIdError(
                                 id=multiplexor,
@@ -679,7 +690,9 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                                 # motorola set/convert start bit
                                 signal.set_startbit(start_bit)
                             frame.add_signal(signal)
-                        signal.comments[multiplexor] = comment
+                        # multiplexor was parsed to int in the Mux block above (same
+                        # line, same tmp_mux guard); mypy cannot correlate the blocks.
+                        signal.comments[typing.cast(int, multiplexor)] = comment
 
                     else:
                         # signal = Signal(sigName, startBit, signalLength, intel, is_signed, factor, offset, min, max, unit, "", multiplexor)
@@ -724,9 +737,10 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                         # ... (1 / ...) because this somehow made 59.8/0.1 be 598.0 rather than 597.9999999999999
                         if start_value is not None:
                             # older exports have /d:0.0 if there is no text
+                            initial_value = start_value  # type: typing.Union[str, int]
                             if type_label == 'string' and start_value != "0.0":
-                                start_value = text_to_raw(start_value, signal)
-                            signal.initial_value = float_factory(start_value)
+                                initial_value = text_to_raw(start_value, signal)
+                            signal.initial_value = float_factory(initial_value)
                         frame.add_signal(signal)
                     if long_name is not None:
                         signal.add_attribute("LongName", long_name)
@@ -746,7 +760,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
                 elif line.startswith('Type'):
                     frame_type = line.split('=')[1].strip()
                     if frame_type.startswith(("Extended", "FDExtended")):
-                        frame.arbitration_id.extended = 1
+                        frame.arbitration_id.extended = True
                     frame.is_fd = frame_type.startswith("FD")
                 elif line.startswith(('DLC', 'Len')):
                     frame.size = int(line.split('=')[1])
@@ -774,7 +788,12 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> canmatrix.CanMatri
     # TODO: CAMPid 939921818394902983238
     if frame is not None:
         if len(frame.mux_names) > 0:
-            frame.signal_by_name(frame.name + "_MUX").values = frame.mux_names
+            # TODO(#1107): signal_by_name can return None here when a Mux line
+            # failed after registering mux_names -- the AttributeError escapes
+            # load() and aborts the import (crash site) -- semantics pending
+            # owner decision, see PR text.
+            mux_signal = frame.signal_by_name(frame.name + "_MUX")
+            mux_signal.values = frame.mux_names  # type: ignore[union-attr]
         db.add_frame(frame)
 
     return db
