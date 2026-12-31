@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- mypy is now part of CI (#1094): a blocking `static-code-analysis` job checks the core modules (`_canmatrix`, `Signal`, `Frame`, `Ecu`, `ArbitrationId`, `Define`), plus a non-blocking whole-package run as an informational trend. The former `mypy.ini` is replaced by a `[tool.mypy]` section in `pyproject.toml` (python_version 3.9, ignore_missing_imports) with a `canmatrix.formats` override that keeps the known format-converter errors out for now; `mypy` is pinned in the new `dev` extra.
+
 ### Fixed
 
 - `CanMatrix.decode()` with an unknown frame id no longer crashes with `AttributeError` in matrices without J1939 frames (it logs a warning and returns `{}` instead, consistent with the J1939 branch), and the ID-conflict log path in `CanMatrix.merge()` no longer crashes when the conflicting frame cannot be resolved by `frame_by_id()` (it logs the raw arbitration id instead of a name); both latent `None` bugs were marked as open points in #1104.

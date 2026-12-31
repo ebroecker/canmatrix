@@ -69,6 +69,7 @@ ccl = ["jinja2>=3"]
 csv = []
 dbc = []
 dbf = []
+dev = ["mypy==1.19.1"]
 fibex = ["lxml"]
 json = []
 kcd = ["lxml"]
@@ -91,3 +92,21 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 canmatrix = ["j1939.dbc", "py.typed"]
+
+# mypy configuration (replaces the former mypy.ini; see #1094).
+# Defaults match the baseline measurement parameters. The core modules
+# (_canmatrix, Signal, Frame, Ecu, ArbitrationId, Define) are checked
+# blocking in CI; disallow_untyped_defs is deliberately NOT enabled.
+[tool.mypy]
+python_version = "3.9"
+ignore_missing_imports = true
+
+# Format converters are excluded from error reporting for now (455 known
+# errors, measured 2026-12-31 on development @99732e6). Modules are taken
+# out of this override one by one in follow-up PRs (see the formats
+# follow-up issue linked in #1094). "canmatrix.formats" is listed
+# explicitly because the "canmatrix.formats.*" pattern does not match
+# the package __init__ itself.
+[[tool.mypy.overrides]]
+module = ["canmatrix.formats", "canmatrix.formats.*"]
+ignore_errors = true
