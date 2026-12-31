@@ -691,6 +691,15 @@ def _create_pdu_shell(elements, name, length, ar_version, multiplexed=False):
     return pdu
 
 
+def _parse_integer(text):
+    # type: (str) -> int
+    """Parse an integer of AUTOSAR, which can be decimal, hexadecimal (0x), binary (0b) or octal (leading 0)."""
+    text = text.strip()
+    if re.match(r"[+-]?0[0-7]+$", text):
+        return int(text, 8)
+    return int(text, 0)
+
+
 def _create_cyclic_timing(pdu, cycle_time, ar_version):
     # type: (_Element, int, str) -> None
     """Add the cycle time in ms to a PDU. AUTOSAR orders it after the length and before the signals."""
@@ -1547,10 +1556,10 @@ def get_signalgrp_and_signals(sys_signal, sys_signal_array, frame, group_id, ea)
 
         _tmp_ele = ea.get_children(trans_isignal_propss_elem, "DATA-ID")
         if _tmp_ele is not None:
-            e2e_data_ids = [int(x.text, 0) for x in _tmp_ele]
+            e2e_data_ids = [_parse_integer(x.text) for x in _tmp_ele]
 
         _tmp_ele = ea.get_child(trans_isignal_propss_elem, "DATA-LENGTH")
-        e2e_data_length = int(_tmp_ele.text, 0) if _tmp_ele is not None else None
+        e2e_data_length = _parse_integer(_tmp_ele.text) if _tmp_ele is not None else None
 
         e2e_properties = AutosarE2EProperties(e2e_profile, e2e_data_id_mode, e2e_data_ids, e2e_data_length)
 
@@ -1748,7 +1757,7 @@ def get_signals(signal_array, frame, ea, multiplex_id, float_factory, bit_offset
                     _init_value = 1 if generated_update_bits_init_to_1 else 0
                     isignal_ub = Signal(ub_name,
                                                   comment=f"Update-Bit for Signal '{_ub_target_signal_name}'",
-                                                  start_bit=int(ub_start_bit.text, 0),
+                                                  start_bit=_parse_integer(ub_start_bit.text),
                                                   size = 1,
                                                   is_signed = False,
                                                   unit = "Unitless",
@@ -1992,8 +2001,8 @@ def get_signals(signal_array, frame, ea, multiplex_id, float_factory, bit_offset
         if start_bit is not None:
             new_signal = Signal(
                 name,
-                start_bit=int(start_bit.text, 0) + bit_offset,
-                size=int(length.text, 0) if length is not None else 0,
+                start_bit=_parse_integer(start_bit.text) + bit_offset,
+                size=_parse_integer(length.text) if length is not None else 0,
                 is_little_endian=is_little_endian,
                 is_signed=is_signed,
                 factor=factor,
@@ -2013,7 +2022,7 @@ def get_signals(signal_array, frame, ea, multiplex_id, float_factory, bit_offset
 
             if not new_signal.is_little_endian:
                 # startbit of motorola coded signals are MSB in arxml
-                new_signal.set_startbit(int(start_bit.text, 0) + bit_offset, bitNumbering=1)
+                new_signal.set_startbit(_parse_integer(start_bit.text) + bit_offset, bitNumbering=1)
 
             communication_direction = ea.selector(isignal, "<I-SIGNAL-TRIGGERING>I-SIGNAL-PORT-REF/COMMUNICATION-DIRECTION")
             if len(communication_direction) > 0:
@@ -2071,7 +2080,7 @@ def get_signals(signal_array, frame, ea, multiplex_id, float_factory, bit_offset
                 _init_value = 1 if generated_update_bits_init_to_1 else 0
                 new_signal_ub = Signal(ub_name,
                                                  comment=f"Update-Bit for Signal '{name}'",
-                                                 start_bit = int(ub_start_bit.text, 0),
+                                                 start_bit = _parse_integer(ub_start_bit.text),
                                                  size = 1,
                                                  is_signed = False,
                                                  unit = "Unitless",
@@ -2163,11 +2172,11 @@ def _import_multiplexed_ipdu(pdu, target_frame, multiplex_translation, ea, float
 
     # The byte order is optional.
     is_little_endian = selector_byte_order is None or ar_byteorder_is_little(selector_byte_order.text)
-    start_position = int(selector_start.text, 0) + bit_offset
+    start_position = _parse_integer(selector_start.text) + bit_offset
     generic_multiplexor = Signal(
         "Multiplexor",
         start_bit=start_position,
-        size=int(selector_len.text, 0),
+        size=_parse_integer(selector_len.text),
         is_little_endian=is_little_endian,
         is_signed=False,
         multiplex="Multiplexor")
@@ -2205,7 +2214,7 @@ def _import_multiplexed_ipdu(pdu, target_frame, multiplex_translation, ea, float
             signals = get_signals(
                 pdu_sig_mapping, target_frame, ea, None, float_factory, bit_offset=bit_offset,
                 generated_update_bits_init_to_1=generated_update_bits_init_to_1)
-        alternatives.append((int(selector_id.text, 0), ipdu, signals))
+        alternatives.append((_parse_integer(selector_id.text), ipdu, signals))
 
     # The selector can be mapped in the static part or, once for each alternative, in the dynamic part.
     selectors = [
@@ -2275,7 +2284,7 @@ def _get_secOC_properties(ea, pdu, secured_pdu_trigger):
 
     try:
         secured_i_pdu_name = ea.get_element_name(pdu)
-        secured_i_pdu_length = int(ea.get_child(pdu, "LENGTH").text, 0)
+        secured_i_pdu_length = _parse_integer(ea.get_child(pdu, "LENGTH").text)
 
         _tmp_ele = ea.get_child(pdu, "USE-AS-CRYPTOGRAPHIC-I-PDU")
         use_as_cryptographic_i_pdu = _tmp_ele.text if _tmp_ele is not None \
@@ -2304,32 +2313,32 @@ def _get_secOC_properties(ea, pdu, secured_pdu_trigger):
         _tmp_ele = ea.get_child(secured_ipdu_secoc, "AUTH-INFO-TX-LENGTH")
         if _tmp_ele is None and auth_props is not None:
             _tmp_ele = ea.get_child(auth_props, "AUTH-INFO-TX-LENGTH")
-        auth_tx_length = int(_tmp_ele.text, 0) if _tmp_ele is not None else None
+        auth_tx_length = _parse_integer(_tmp_ele.text) if _tmp_ele is not None else None
 
         _tmp_ele = ea.get_child(secured_ipdu_secoc, "DATA-ID")
-        data_id = int(_tmp_ele.text, 0) if _tmp_ele is not None else None
+        data_id = _parse_integer(_tmp_ele.text) if _tmp_ele is not None else None
 
         _tmp_ele = ea.get_child(secured_ipdu_secoc, "FRESHNESS-VALUE-ID")
-        freshness_value_id = int(_tmp_ele.text, 0) if _tmp_ele is not None else None
+        freshness_value_id = _parse_integer(_tmp_ele.text) if _tmp_ele is not None else None
 
         _tmp_ele = ea.get_child(secured_ipdu_secoc, "FRESHNESS-VALUE-LENGTH")
         if _tmp_ele is None and freshness_props is not None:
             _tmp_ele = ea.get_child(freshness_props, "FRESHNESS-VALUE-LENGTH")
-        freshness_bit_length = int(_tmp_ele.text, 0) if _tmp_ele is not None else None
+        freshness_bit_length = _parse_integer(_tmp_ele.text) if _tmp_ele is not None else None
 
         _tmp_ele = ea.get_child(secured_ipdu_secoc, "FRESHNESS-VALUE-TX-LENGTH")
         if _tmp_ele is None and freshness_props is not None:
             _tmp_ele = ea.get_child(freshness_props, "FRESHNESS-VALUE-TX-LENGTH")
-        freshness_tx_length = int(_tmp_ele.text, 0) if _tmp_ele is not None else None
+        freshness_tx_length = _parse_integer(_tmp_ele.text) if _tmp_ele is not None else None
 
         _tmp_ele = ea.get_child(secured_ipdu_secoc, "MESSAGE-LINK-LENGTH")
-        message_link_length = int(_tmp_ele.text, 0) if _tmp_ele is not None else None
+        message_link_length = _parse_integer(_tmp_ele.text) if _tmp_ele is not None else None
 
         _tmp_ele = ea.get_child(secured_ipdu_secoc, "MESSAGE-LINK-POSITION")
-        message_link_position = int(_tmp_ele.text, 0) if _tmp_ele is not None else None
+        message_link_position = _parse_integer(_tmp_ele.text) if _tmp_ele is not None else None
 
         _tmp_ele = ea.get_child(secured_pdu_port, "KEY-ID")
-        key_id = int(_tmp_ele.text, 0) if _tmp_ele is not None else None
+        key_id = _parse_integer(_tmp_ele.text) if _tmp_ele is not None else None
 
     except Exception as e:
         logger.warning(f"Unable to get SecOC-Properties for {ea.get_element_name(pdu)}", exc_info=True)
@@ -2343,7 +2352,7 @@ def _get_secOC_properties(ea, pdu, secured_pdu_trigger):
         authentic_pdu = authentic_pdu[0]
 
     authentic_i_pdu_name = ea.get_element_name(authentic_pdu)
-    authentic_pdu_length = int(ea.get_child(authentic_pdu, "LENGTH").text, 0)
+    authentic_pdu_length = _parse_integer(ea.get_child(authentic_pdu, "LENGTH").text)
 
     secOC_properties = AutosarSecOCProperties(secured_i_pdu_name,
                                                         authentic_i_pdu_name,
@@ -2484,7 +2493,7 @@ def get_frame_from_container_ipdu(pdu, target_frame, ea, float_factory, headers_
         except AttributeError:
             header_id = None
         if header_id is not None:
-            header_id = int(header_id, 0)
+            header_id = _parse_integer(header_id)
 
         ipdu_name = ea.get_element_name(ipdu)
 
@@ -2525,7 +2534,7 @@ def get_frame_from_container_ipdu(pdu, target_frame, ea, float_factory, headers_
         # until now we have not seen an non-cryptographic secured-i-pdu inside
         # an static-container-PDU (=without header) (only in that veeeery specific situation it's important)
         try:
-            offset_bytes = int(ea.get_child(ipdu, "OFFSET").text, 0)
+            offset_bytes = _parse_integer(ea.get_child(ipdu, "OFFSET").text)
         except:
             if header_id is None:
                 logger.error(f"PDU {ipdu_name} is a Container-sub-PDU with no header, but NO PDU offset was found! "
@@ -2550,7 +2559,7 @@ def get_frame_from_container_ipdu(pdu, target_frame, ea, float_factory, headers_
             # this is the only acceptable/possible solution in canmatrix at the moment
             ipdu_length = _secoc_properties.secured_i_pdu_length
         else:
-            ipdu_length = int(ea.get_child(ipdu, "LENGTH").text, 0)
+            ipdu_length = _parse_integer(ea.get_child(ipdu, "LENGTH").text)
         ipdu_triggering_name = ea.get_element_name(cpdu)
         target_pdu = Pdu(name=ipdu_name, size=ipdu_length, id=header_id,
                                    triggering_name=ipdu_triggering_name, pdu_type=pdu_type,
@@ -2611,7 +2620,7 @@ def get_frame(frame_triggering, ea, multiplex_translation, float_factory, header
     global frames_cache
 
     def set_frame_trigger_attributes_to_frame(frame_triggering, _frame):
-        arbitration_id = int(ea.get_child(frame_triggering, "IDENTIFIER").text, 0)
+        arbitration_id = _parse_integer(ea.get_child(frame_triggering, "IDENTIFIER").text)
         address_mode = ea.get_child(frame_triggering, "CAN-ADDRESSING-MODE")
         frame_rx_behaviour_elem = ea.get_child(frame_triggering, "CAN-FRAME-RX-BEHAVIOR")
         frame_tx_behaviour_elem = ea.get_child(frame_triggering, "CAN-FRAME-TX-BEHAVIOR")
@@ -2674,7 +2683,7 @@ def get_frame(frame_triggering, ea, multiplex_translation, float_factory, header
             # workaround
             pdu = authentic_pdu
 
-        new_frame = Frame(ea.get_element_name(frame_elem), size=int(dlc_elem.text, 0),
+        new_frame = Frame(ea.get_element_name(frame_elem), size=_parse_integer(dlc_elem.text),
                                     secOC_properties=_secoc_properties)
         # adding the SecOC-signals to the Frame is technically/logically incorrect, but as long as canmatrix
         # does not support "a pdu containing another pdu" this is the only acceptable workaround
@@ -2697,9 +2706,9 @@ def get_frame(frame_triggering, ea, multiplex_translation, float_factory, header
         else:
             pdu = None
         dlc_elem = ea.get_child(pdu, "LENGTH")
-        arbitration_id = int(arb_id.text, 0)
+        arbitration_id = _parse_integer(arb_id.text)
         new_frame = Frame(frame_trig_name_elem.text, arbitration_id=arbitration_id,
-                                    size=int(int(dlc_elem.text, 0) / 8))
+                                    size=int(_parse_integer(dlc_elem.text) / 8))
         if pdu is not None:
             new_frame.add_attribute("PduName", ea.get_short_name(pdu))
         new_frame.add_attribute("FrameTriggeringName", ea.get_short_name(frame_triggering))
@@ -2741,7 +2750,7 @@ def get_frame(frame_triggering, ea, multiplex_translation, float_factory, header
                 mapped_pdu = ea.follow_ref(mapping, "PDU-REF")
                 start_position = ea.get_child(mapping, "START-POSITION")
                 if mapped_pdu is not None:
-                    bit_offset = int(start_position.text, 0) if start_position is not None else 0
+                    bit_offset = _parse_integer(start_position.text) if start_position is not None else 0
                     byte_order = ea.get_child(mapping, "PACKING-BYTE-ORDER")
                     if byte_order is not None and not ar_byteorder_is_little(byte_order.text):
                         # A PDU is byte aligned. With the most significant byte first, the position
@@ -2872,18 +2881,18 @@ def ecuc_extract_signal(signal_node, ea):
     # timeout = 0
     for attribute in attributes:
         if attribute.text.endswith("ComBitPosition"):
-            start_bit = int(attribute.getparent().find(".//" + ea.ns + "VALUE").text, 0)
+            start_bit = _parse_integer(attribute.getparent().find(".//" + ea.ns + "VALUE").text)
         if attribute.text.endswith("ComBitSize"):
-            size = int(attribute.getparent().find(".//" + ea.ns + "VALUE").text, 0)
+            size = _parse_integer(attribute.getparent().find(".//" + ea.ns + "VALUE").text)
         if attribute.text.endswith("ComSignalEndianness"):
             endianness = attribute.getparent().find(".//" + ea.ns + "VALUE").text
             is_little = "LITTLE_ENDIAN" in endianness
         if attribute.text.endswith("ComSignalInitValue"):
-            init_value = int(attribute.getparent().find(".//" + ea.ns + "VALUE").text, 0)
+            init_value = _parse_integer(attribute.getparent().find(".//" + ea.ns + "VALUE").text)
         if attribute.text.endswith("ComSignalType"):
             signal_type = attribute.getparent().find(".//" + ea.ns + "VALUE").text
         if attribute.text.endswith("ComTimeout"):
-            timeout = int(attribute.getparent().find(".//" + ea.ns + "VALUE").text, 0)
+            timeout = _parse_integer(attribute.getparent().find(".//" + ea.ns + "VALUE").text)
     return Signal(ea.get_element_name(signal_node), start_bit=start_bit, size=size,
                             is_little_endian=is_little)
 
@@ -2932,13 +2941,13 @@ def decode_ethernet_helper(ea, float_factory, generated_update_bits_init_to_1: b
         for pc in physical_channels:
             db = CanMatrix(type=matrix_class.SOMEIP)
 
-            db.baudrate = int(baudrate_elem.text, 0) if baudrate_elem is not None else 0
+            db.baudrate = _parse_integer(baudrate_elem.text) if baudrate_elem is not None else 0
 
             channel_name = ea.get_element_name(pc)
 
             vlan = ea.get_child(pc, "VLAN")
             vlan_tag = ea.get_child(vlan, "VLAN-IDENTIFIER")
-            db.vlan = int(vlan_tag.text, 0) if vlan_tag is not None and vlan_tag.text else None
+            db.vlan = _parse_integer(vlan_tag.text) if vlan_tag is not None and vlan_tag.text else None
 
             found_matrixes[channel_name] = db
 
@@ -2967,7 +2976,7 @@ def decode_ethernet_helper(ea, float_factory, generated_update_bits_init_to_1: b
                     ttl = ea.find("TTL", client_endpoint_ref)
 
                     get_text = lambda el: el.text if el is not None else None
-                    get_int = lambda el: int(el.text, 0) if el is not None else 0
+                    get_int = lambda el: _parse_integer(el.text) if el is not None else 0
 
                     endpoint = Endpoint(
                         server_ipv4=get_text(server_ipv4),
@@ -3002,7 +3011,7 @@ def decode_ethernet_helper(ea, float_factory, generated_update_bits_init_to_1: b
                         ipdu = ea.follow_ref(ipdu_triggering, "I-PDU-REF")
 
                         # Size
-                        ipdu_length = int(ea.get_child(ipdu, "LENGTH").text, 0)
+                        ipdu_length = _parse_integer(ea.get_child(ipdu, "LENGTH").text)
 
                         # Cycle-Time
                         timing_spec = ea.get_child(ipdu, "I-PDU-TIMING-SPECIFICATION")
@@ -3032,10 +3041,10 @@ def decode_ethernet_helper(ea, float_factory, generated_update_bits_init_to_1: b
                         target_frame = Frame(name=ipdu_name, cycle_time=cycle_time, size=ipdu_length, endpoints=endpoint)
 
                         try:
-                            target_frame.header_id = int(header_id.text, 0)
+                            target_frame.header_id = _parse_integer(header_id.text)
                         except:
                             try:
-                                target_frame.header_id = int(pdu_triggering_header_id_map[ipdu_triggering], 0)
+                                target_frame.header_id = _parse_integer(pdu_triggering_header_id_map[ipdu_triggering])
                             except:
                                 pass
 
@@ -3074,13 +3083,13 @@ def decode_flexray_helper(ea, float_factory, generated_update_bits_init_to_1: bo
             frames = ea.findall("FLEXRAY-FRAME-TRIGGERING", pc)
             for frame_element in frames:
                 frame_counter += 1
-                slot_id = int(ea.get_child(frame_element, "SLOT-ID").text, 0)
+                slot_id = _parse_integer(ea.get_child(frame_element, "SLOT-ID").text)
                 base_cycle = ea.get_child(frame_element, "BASE-CYCLE").text
                 ipdu_triggerings = ea.get_children(frame_element, "I-PDU-TRIGGERING")
                 frame_repetition_cycle = ea.find_children_by_path(frame_element, "CYCLE-REPETITION/CYCLE-REPETITION")[
                     0].text
                 network_endpoints = pc.findall('.//' + ea.ns + "NETWORK-ENDPOINT")
-                frame_size = int(ea.find_children_by_path(frame_element, "FRAME/FRAME-LENGTH")[0].text, 0)
+                frame_size = _parse_integer(ea.find_children_by_path(frame_element, "FRAME/FRAME-LENGTH")[0].text)
                 frame = Frame(size=frame_size, arbitration_id=frame_counter)
                 frame.slot_id = slot_id
                 frame.base_cycle = base_cycle
@@ -3090,7 +3099,7 @@ def decode_flexray_helper(ea, float_factory, generated_update_bits_init_to_1: bo
                     ipdu_triggering_name = ea.get_element_name(ipdu_triggering)
                     ipdu = ea.get_child(ipdu_triggering, "I-PDU")
                     pdu_type = ea.get_child(ipdu_triggering, "I-PDU-REF").attrib["DEST"]
-                    ipdu_length = int(ea.get_child(ipdu, "LENGTH").text,0)
+                    ipdu_length = _parse_integer(ea.get_child(ipdu, "LENGTH").text)
                     pdu_port_type = ea.get_child(ipdu_triggering, "I-PDU-PORT-REF").attrib["DEST"]
                     ipdu_name = ea.get_element_name(ipdu)
                     target_pdu = Pdu(name=ipdu_name, size=ipdu_length,
@@ -3145,13 +3154,13 @@ def decode_can_helper(ea, float_factory, ignore_cluster_info, generated_update_b
             bus_name = ea.get_element_name(cc)
 
             if speed is not None:
-                db.baudrate = int(speed.text, 0)
+                db.baudrate = _parse_integer(speed.text)
             elif baudrate_elem is not None:
-                db.baudrate = int(baudrate_elem.text, 0)
+                db.baudrate = _parse_integer(baudrate_elem.text)
 
             logger.debug("Baudrate: " + str(db.baudrate))
             if fd_baudrate_elem is not None:
-                db.fd_baudrate = int(fd_baudrate_elem.text, 0)
+                db.fd_baudrate = _parse_integer(fd_baudrate_elem.text)
 
             can_frame_trig = ea.selector(cc, "/CAN-PHYSICAL-CHANNEL//CAN-FRAME-TRIGGERING")
             if len(can_frame_trig) == 0:
