@@ -748,8 +748,16 @@ class CanMatrix(object):
             for frame in dbTemp.frames:
                 copyResult = canmatrix.copy.copy_frame(frame.arbitration_id, dbTemp, self)
                 if copyResult is False:
+                    # copy_frame() detects the conflict with this same lookup, so the
+                    # None case is defensive; log the raw arbitration id instead of
+                    # a frame name that does not exist
+                    conflicting_frame = self.frame_by_id(frame.arbitration_id)
+                    if conflicting_frame is not None:
+                        conflict_info = conflicting_frame.name
+                    else:
+                        conflict_info = "0x{:x}".format(frame.arbitration_id.id)
                     logger.error(
-                        "ID Conflict, could not copy/merge frame " + frame.name + "  %xh " % frame.arbitration_id.id + self.frame_by_id(frame.arbitration_id).name  # type: ignore[union-attr]  # TODO(#1094): frame_by_id() may return None here - intended behavior unclear, see PR
+                        "ID Conflict, could not copy/merge frame " + frame.name + "  %xh " % frame.arbitration_id.id + conflict_info
                     )
             for envVar in dbTemp.env_vars:
                 if envVar not in self.env_vars:
@@ -808,7 +816,13 @@ class CanMatrix(object):
         :return: OrderedDictionary
         """
         if not self.contains_j1939:
-            return self.frame_by_id(frame_id).decode(data)  # type: ignore[union-attr]  # TODO(#1094): frame_by_id() may return None here - intended behavior unclear, see PR
+            frame = self.frame_by_id(frame_id)
+            if frame is None:
+                logger.warning(
+                    "Could not decode frame with id {}: frame not found in matrix".format(frame_id)
+                )
+                return {}
+            return frame.decode(data)
         else:
             frame = self.frame_by_id(frame_id)
             if frame is None and frame_id.extended:
