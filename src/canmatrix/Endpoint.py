@@ -26,6 +26,7 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 import typing
+from typing import Optional
 import attr
 
 

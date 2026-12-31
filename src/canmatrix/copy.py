@@ -26,10 +26,15 @@ from builtins import *
 
 from canmatrix.Ecu import Ecu
 
+if typing.TYPE_CHECKING:
+    # circular at runtime: canmatrix._canmatrix imports this module (canmatrix.copy)
+    from canmatrix._canmatrix import CanMatrix
+    from canmatrix.ArbitrationId import ArbitrationId
+
 logger = logging.getLogger(__name__)
 
 def copy_ecu(ecu_or_glob, source_db, target_db):
-    # type: (typing.Union[Ecu.Ecu, str], CanMatrix.CanMatrix, CanMatrix.CanMatrix) -> None
+    # type: (typing.Union[Ecu, str], CanMatrix, CanMatrix) -> None
     """
     Copy ECU(s) identified by Name or as Object from source CAN matrix to target CAN matrix.
     This function additionally copy all relevant Defines.
@@ -58,7 +63,9 @@ def copy_ecu(ecu_or_glob, source_db, target_db):
             # only default value exists in source but is different to default value in target
             if attribute not in ecu.attributes and ecu.attribute(attribute, source_db) is not None and \
                     ecu.attribute(attribute, source_db) != ecu.attribute(attribute, target_db):
-                target_db.ecu_by_name(ecu.name).add_attribute(attribute, ecu.attribute(attribute, source_db))
+                target_ecu = target_db.ecu_by_name(ecu.name)
+                assert target_ecu is not None  # added above via add_ecu (or already present in target)
+                target_ecu.add_attribute(attribute, ecu.attribute(attribute, source_db))
             # update enum data types if needed:
             if source_db.ecu_defines[attribute].type == 'ENUM':
                 temp_attr = ecu.attribute(attribute, db=source_db)
@@ -68,7 +75,7 @@ def copy_ecu(ecu_or_glob, source_db, target_db):
 
 
 def copy_ecu_with_frames(ecu_or_glob, source_db, target_db, rx=True, tx=True, direct_ecu_only=True):
-    # type: (typing.Union[CanMatrix.Ecu, str], CanMatrix.CanMatrix, CanMatrix.CanMatrix, bool, bool, bool) -> None
+    # type: (typing.Union[Ecu, str], CanMatrix, CanMatrix, bool, bool, bool) -> None
     """
     Copy ECU(s) identified by Name or as Object from source CAN matrix to target CAN matrix.
     This function additionally copy all relevant Frames and Defines.
@@ -112,7 +119,7 @@ def copy_ecu_with_frames(ecu_or_glob, source_db, target_db, rx=True, tx=True, di
 
 
 def delete_indirect_ecus(target_db, wanted_ecus):
-    # type: (CanMatrix.CanMatrix, typing.Sequence[str]) -> None
+    # type: (CanMatrix, typing.Sequence[str]) -> None
     """
     Delete ECUs which are neither wanted nor transmitter of a frame.
 
@@ -133,7 +140,7 @@ def delete_indirect_ecus(target_db, wanted_ecus):
         target_db.del_ecu(ecu)
 
 def copy_signal(signal_glob, source_db, target_db):
-    # type: (str, CanMatrix.CanMatrix, CanMatrix.CanMatrix) -> None
+    # type: (str, CanMatrix, CanMatrix) -> None
     """
     Copy Signals identified by name from source CAN matrix to target CAN matrix.
     In target CanMatrix the signal is put without frame, just on top level.
@@ -168,7 +175,7 @@ def copy_signal(signal_glob, source_db, target_db):
 
 
 def copy_frame(frame_id, source_db, target_db):
-    # type: (CanMatrix.ArbitrationId, CanMatrix.CanMatrix, CanMatrix.CanMatrix) -> bool
+    # type: (ArbitrationId, CanMatrix, CanMatrix) -> bool
     """
     Copy a Frame identified by ArbitrationId from source CAN matrix to target CAN matrix.
     This function additionally copy all relevant ECUs and Defines.
@@ -180,14 +187,20 @@ def copy_frame(frame_id, source_db, target_db):
     frame_list = [source_db.frame_by_id(frame_id)]
 
     for frame in frame_list:
+        if frame is None:
+            # frame_by_id found nothing in the source matrix; warn + copy nothing
+            # instead of crashing on frame.name below
+            logger.warning("copy_frame: no frame with id %s in source matrix, nothing copied", frame_id)
+            return False
         logger.info("Copying Frame " + frame.name)
 
         if target_db.frame_by_id(frame.arbitration_id) is not None:
             # frame already in target_db...
             return False
 
-        # copy Frame-Object:
-        target_db.add_frame(copy.deepcopy(frame))
+        # copy Frame-Object (add_frame returns the inserted frame, so the target
+        # object is at hand and no error-prone re-lookup by id is needed)
+        new_frame = target_db.add_frame(copy.deepcopy(frame))
 
         # ECUs:
         # each transmitter of Frame could be ECU that is not listed already
@@ -218,7 +231,7 @@ def copy_frame(frame_id, source_db, target_db):
             # only default value exists in source but is different to default value in target
             if attribute not in frame.attributes and frame.attribute(attribute, source_db) is not None and \
                     frame.attribute(attribute, source_db) != frame.attribute(attribute, target_db):
-                target_db.frame_by_id(frame.arbitration_id).add_attribute(attribute, frame.attribute(attribute, source_db))
+                new_frame.add_attribute(attribute, frame.attribute(attribute, source_db))
             # update enum data types if needed:
             if source_db.frame_defines[attribute].type == 'ENUM':
                 temp_attr = frame.attribute(attribute, db=source_db)
@@ -246,6 +259,8 @@ def copy_frame(frame_id, source_db, target_db):
                 # only default value exists in source but is different to default value in target
                 if attribute not in sig.attributes and sig.attribute(attribute, source_db) is not None and \
                     sig.attribute(attribute, source_db) != sig.attribute(attribute, target_db):
-                    target_db.frame_by_id(frame.arbitration_id).signal_by_name(sig.name).add_attribute(attribute, sig.attribute(attribute, source_db))
+                    target_sig = new_frame.signal_by_name(sig.name)
+                    assert target_sig is not None  # signals were deepcopied together with new_frame above
+                    target_sig.add_attribute(attribute, sig.attribute(attribute, source_db))
 
     return True

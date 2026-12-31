@@ -26,6 +26,7 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 import typing
+from typing import Optional
 import attr
 
 from canmatrix.SignalGroup import SignalGroup
@@ -52,10 +53,10 @@ class Pdu(object):
     triggering_name = attr.ib(default="")  # type: str
     pdu_type = attr.ib(default="")  # type: str
     port_type = attr.ib(default="")  # type: str
-    signals = attr.ib(factory=list)  # type: typing.MutableSequence[Signal.Signal]
-    signalGroups = attr.ib(factory=list)  # type: typing.MutableSequence[SignalGroup.SignalGroup]
+    signals = attr.ib(factory=list)  # type: typing.MutableSequence[Signal]
+    signalGroups = attr.ib(factory=list)  # type: typing.MutableSequence[SignalGroup]
     cycle_time = attr.ib(default=0)  # type: int
-    secOC_properties = attr.ib(default=None)  # type: Optional[AutosarSecOCProperties.AutosarSecOCProperties]
+    secOC_properties = attr.ib(default=None)  # type: Optional[AutosarSecOCProperties]
     # offset is used for arxml, sub-pdu inside a static-container-pdu
     offset_bytes = attr.ib(default=0)  # type: int
 

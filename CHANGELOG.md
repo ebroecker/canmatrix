@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- `canmatrix.copy.copy_frame()` with a frame id that does not exist in the source matrix no longer crashes with `AttributeError` (on `frame.name` of the `None` lookup result): it logs a warning and copies nothing (returns `False`) (#1107 stage-2 cleanup).
 - json/yaml export with native types (`jsonNativeTypes`/`yamlNativeTypes`, the yaml default) and "export all" no longer crashes with `TypeError` on signals whose `min`/`max` is explicitly `None`: the bound keys are omitted from the export (no fallback to calculated values); the legacy non-native export keeps its historical `'None'` string (#1107, decision from #1119).
 - dbc import stores `SIG_GROUP_` group ids as `int` now, matching the `Frame.add_signal_group` annotation and all other importers (arxml, fibex, eds, convert); previously they were kept as `str`. The dbc export is unchanged (it writes `str(id)`), but json/yaml exports of dbc-imported matrices now write the group id as a number instead of a string (#1107, decision from #1119).
 - dbc export no longer crashes on signals whose `min`/`max` is explicitly `None` (previously `TypeError` in the GenSigStartValue `phys2raw()` check and `IndexError` in the SG_ line's `format_float()`): since dbc mandates numeric `[min|max]` bounds in every SG_ line, an unset bound is exported as `0` with a `logging.warning` naming the affected signals. Such signals still get no GenSigStartValue export, consistent with the #1113 decision for the other formats (#1107, decision from #1119).

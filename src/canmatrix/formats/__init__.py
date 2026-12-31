@@ -47,7 +47,7 @@ for loadedModule in loadedFormats:
 
 
 def loads(string, import_type=None, key="", encoding="utf-8", **options):
-    # type: (typing.Union[bytes,str], typing.Optional[str], str, str, **str) -> typing.Union[typing.Dict[str, canmatrix.CanMatrix], None]
+    # type: (typing.Union[bytes,str], typing.Optional[str], str, str, **typing.Any) -> typing.Union[typing.Dict[str, canmatrix.CanMatrix], None]
     bytes_str = string.encode(encoding=encoding) if isinstance(string, str) else string
     file_object = BytesIO(bytes_str)
     # loads() has no format auto-detection (unlike loadp); every caller passes
@@ -56,13 +56,13 @@ def loads(string, import_type=None, key="", encoding="utf-8", **options):
 
 
 def loads_flat(string, import_type=None, key="", **options):
-    # type: (str, typing.Optional[str], str, **str) -> typing.Union[canmatrix.CanMatrix, None]
+    # type: (str, typing.Optional[str], str, **typing.Any) -> typing.Union[canmatrix.CanMatrix, None]
     dbs = loads(string, import_type, key, **options)
     return dbs.popitem()[1] if dbs else None
 
 
 def loadp(path, import_type=None, key="", **options):
-    # type: (typing.Union[str, bytes, os.PathLike], typing.Optional[str], str, **str) -> typing.Union[typing.Dict[str, canmatrix.CanMatrix], None]
+    # type: (typing.Union[str, bytes, os.PathLike], typing.Optional[str], str, **typing.Any) -> typing.Union[typing.Dict[str, canmatrix.CanMatrix], None]
     path = os.fsdecode(path)
     with open(path, "rb") as fileObject:
         if not import_type:
@@ -79,13 +79,13 @@ def loadp(path, import_type=None, key="", **options):
 
 
 def loadp_flat(path, import_type=None, key="", **options):
-    # type: (typing.Union[str, bytes, os.PathLike], typing.Optional[str], str, **str) -> typing.Union[canmatrix.CanMatrix, None]
+    # type: (typing.Union[str, bytes, os.PathLike], typing.Optional[str], str, **typing.Any) -> typing.Union[canmatrix.CanMatrix, None]
     dbs = loadp(path, import_type, key, **options)
     return dbs.popitem()[1] if dbs else None
 
 
 def load(file_object, import_type, key="", **options):
-    # type: (typing.BinaryIO, str, str, **str) -> typing.Union[typing.Dict[str, canmatrix.CanMatrix], None]
+    # type: (typing.BinaryIO, str, str, **typing.Any) -> typing.Union[typing.Dict[str, canmatrix.CanMatrix], None]
     dbs = {}  # type: typing.Dict[str, canmatrix.CanMatrix]
     module_instance = sys.modules["canmatrix.formats." + import_type]
     _float_factory = options.get('float_factory', None)
@@ -100,7 +100,7 @@ def load(file_object, import_type, key="", **options):
 
 
 def load_flat(file_object, import_type, key="", **options):
-    # type: (typing.BinaryIO, str, str, **str) -> typing.Union[canmatrix.CanMatrix, None]
+    # type: (typing.BinaryIO, str, str, **typing.Any) -> typing.Union[canmatrix.CanMatrix, None]
     dbs = load(file_object, import_type, key, **options)
     return dbs.popitem()[1] if dbs else None
 
@@ -157,7 +157,7 @@ def _validate_multiplex_export(can_matrix_or_cluster, export_type, options):
 
 
 def dump(can_matrix_or_cluster, file_object, export_type, **options):
-    # type: (typing.Union[canmatrix.CanMatrix, typing.Mapping[str, canmatrix.CanMatrix]], typing.IO, str, **str) -> None
+    # type: (typing.Union[canmatrix.CanMatrix, typing.Mapping[str, canmatrix.CanMatrix]], typing.IO, str, **typing.Any) -> None
     _validate_multiplex_export(can_matrix_or_cluster, export_type, options)
     module_instance = sys.modules["canmatrix.formats." + export_type]
     if isinstance(can_matrix_or_cluster, CanMatrix):
@@ -170,7 +170,7 @@ def dump(can_matrix_or_cluster, file_object, export_type, **options):
 
 
 def dumpp(can_cluster, path, export_type=None, **options):
-    # type: (typing.Mapping[str, canmatrix.CanMatrix], typing.Union[str, bytes, os.PathLike], typing.Optional[str], **str) -> None
+    # type: (typing.Mapping[str, canmatrix.CanMatrix], typing.Union[str, bytes, os.PathLike], typing.Optional[str], **typing.Any) -> None
     path = os.fsdecode(path)
     if not export_type:
         for key, extension in extensionMapping.items():
