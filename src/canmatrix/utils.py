@@ -231,6 +231,7 @@ def unpack_bitstring(length, is_float, is_signed, bits):
 
     if is_float:
         types = {
+            16: '>e',
             32: '>f',
             64: '>d'
         }
@@ -257,6 +258,7 @@ def pack_bitstring(length, is_float, value, signed):
     """
     if is_float:
         types = {
+            16: '>e',
             32: '>f',
             64: '>d'
         }

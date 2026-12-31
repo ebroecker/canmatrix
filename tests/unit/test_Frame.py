@@ -380,3 +380,18 @@ def test_frame_find_signal_group(empty_frame):
 def test_frame_find_wrong_signal_group(empty_frame):
     empty_frame.add_signal_group("G1", 1, [])
     assert empty_frame.signal_group_by_name("wrong") is None
+
+
+@pytest.mark.parametrize("size, payload", [
+    (16, b"\xc1\x00"),
+    (32, b"\xc0\x20\x00\x00"),
+    (64, b"\xc0\x04\x00\x00\x00\x00\x00\x00"),
+])
+@pytest.mark.parametrize("little_endian", [True, False])
+def test_encode_decode_float(size, payload, little_endian):
+    frame = Frame(name="f1", size=size // 8)
+    frame.add_signal(Signal(name="s", size=size, is_float=True, is_little_endian=little_endian))
+    if little_endian:
+        payload = payload[::-1]
+    assert frame.encode({"s": -2.5}) == payload
+    assert frame.decode(payload)["s"].raw_value == -2.5
