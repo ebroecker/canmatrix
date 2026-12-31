@@ -77,7 +77,7 @@ jobs:
           parallel-finished: true
 
   static-code-analysis:
-    name: mypy (core modules blocking, whole package informational)
+    name: mypy (whole package blocking)
     # ubuntu-24.04 because setup-python cannot provide 3.9 on the newest
     # ubuntu runner; 3.9 matches tool.mypy python_version in pyproject.toml
     runs-on: ubuntu-24.04
@@ -98,17 +98,11 @@ jobs:
         mypy src/canmatrix/_canmatrix.py src/canmatrix/Signal.py src/canmatrix/Frame.py \
           src/canmatrix/Ecu.py src/canmatrix/ArbitrationId.py src/canmatrix/Define.py \
           --follow-imports=silent
-    # Informational trend only, deliberately non-blocking: after the #1107
-    # finale (all format converters clean, tool.mypy.overrides removed) this
-    # run reports only the stage-2 debt in non-format modules (62 errors in
-    # 8 files, measured on development @104878f), which is tracked separately
-    # from #1107. GATE SWITCH DECIDED in the #1107 finale PR review (option a):
-    # this step stays informational until the stage-2 cleanup lands; then
-    # delete "continue-on-error: true" below to make it the hard whole-package
-    # gate.
-    - name: mypy whole package (informational trend, non-blocking)
+    # mypy is a hard gate for the whole package since #1107/#1123 (the
+    # stage-2 cleanup landed in #1107 round 7): all 47 files are checked and
+    # exit 0 is mandatory. The core job above is unchanged.
+    - name: mypy whole package (blocking)
       run: mypy src/canmatrix --follow-imports=silent
-      continue-on-error: true
 
   # format:
   #   runs-on: ubuntu-latest
