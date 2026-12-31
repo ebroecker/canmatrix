@@ -122,12 +122,12 @@ def dump(db, file, **options):
     head_tail = ['Value',   'Name / Phys. Range', 'Function / Increment Unit']
 
     if len(options.get("additionalSignalAttributes", "")) > 0:
-        additional_signal_columns = options.get("additionalSignalAttributes").split(",")  # type: typing.List[str]
+        additional_signal_columns = options.get("additionalSignalAttributes", "").split(",")  # type: typing.List[str]
     else:
         additional_signal_columns = []  # ["attributes['DisplayDecimalPlaces']"]
 
     if len(options.get("additionalFrameAttributes", "")) > 0:
-        additional_frame_columns = options.get("additionalFrameAttributes").split(",")  # type: typing.List[str]
+        additional_frame_columns = options.get("additionalFrameAttributes", "").split(",")  # type: typing.List[str]
     else:
         additional_frame_columns = []  # ["attributes['DisplayDecimalPlaces']"]
 
@@ -177,7 +177,8 @@ def dump(db, file, **options):
     worksheet.col(head_start).width = 1111
     worksheet.col(head_start + 1).width = 5555
 
-    frame_hash = {}
+    # keys are (id, extended) tuples for CAN matrices, frame names otherwise
+    frame_hash = {}  # type: typing.Dict[typing.Any, Frame]
     if db.type == matrix_class.CAN:
         logger.debug("Length of db.frames is %d", len(db.frames))
         for frame in db.frames:
@@ -279,7 +280,7 @@ def dump(db, file, **options):
                 (frontRow, backRow) = canmatrix.formats.xls_common.get_signal(db, frame, sig, motorola_bit_format, byte_base)
                 write_excel_line(worksheet, row, front_col, frontRow, sig_style)
 
-                if float(sig.min) != 0 or float(sig.max) != 1.0:
+                if float(sig.min) != 0 or float(sig.max) != 1.0:  # type: ignore[arg-type]  # TODO(#1107): min/max can be None - export semantics undecided, see PR open points
                     backRow.insert(0, canmatrix.formats.xls_common.get_range(sig))
                 else:
                     backRow.insert(0, "")
@@ -462,6 +463,9 @@ def load(file, **options):
                 if "frame" in additional_inputs[additional_index]:
                     canmatrix.utils.set_attribute_with_type_conversion(new_frame, additional_inputs[additional_index], sh.cell(row_num, additional_index).value)
 
+        # new_frame is always set here: the first row either breaks on an empty
+        # ID cell above or creates a frame; later rows keep the last frame
+        new_frame = typing.cast(Frame, new_frame)
 
         # new signal detected
         if sh.cell(row_num, index['signalName']).value != signal_name \
@@ -503,7 +507,7 @@ def load(file, **options):
                     is_little_endian=is_little_endian,
                     is_signed=is_signed,
                     receivers=receiver,
-                    multiplex=multiplex)
+                    multiplex=multiplex)  # type: ignore[arg-type]  # TODO(#1107): Signal.multiplex is declared Union[str,int] but defaults to None - honest fix is widening the type comment in Signal.py (core module), see PR open points
 
                 if not is_little_endian:
                     # motorola
