@@ -567,10 +567,43 @@ def test_arxml_export_signals_with_same_name(ar_version):
         imported_frame = imported.frame_by_id(frame.arbitration_id)
         for signal in frame.signals:
             imported_signal = imported_frame.signal_by_name(signal.name)
-            for attribute in ("size", "factor", "offset", "unit", "receivers", "comment", "values"):
+            for attribute in ("size", "factor", "offset", "initial_value", "unit", "receivers", "comment", "values"):
                 assert (attribute, getattr(imported_signal, attribute)) == (attribute, getattr(signal, attribute))
         assert [sorted(s.name for s in g.signals) for g in imported_frame.signalGroups] == [
             sorted(s.name for s in g.signals) for g in frame.signalGroups]
+
+
+@pytest.mark.parametrize("ar_version", ["3.2.3", "4.1.0"])
+def test_arxml_export_start_value(ar_version):
+    import io
+
+    signals = [
+        canmatrix.Signal("Unsigned", start_bit=0, size=8, is_signed=False, initial_value=5),
+        canmatrix.Signal("Signed", start_bit=8, size=8, is_signed=True, initial_value=-128),
+        canmatrix.Signal("Zero", start_bit=16, size=8, is_signed=False, factor="0.5", offset=-40, initial_value=0),
+        canmatrix.Signal("RawZero", start_bit=24, size=8, is_signed=False, factor="0.5", offset=-40, initial_value=-40),
+        canmatrix.Signal("NotAvailable", start_bit=32, size=8, is_signed=False, max=250, initial_value=255),
+        canmatrix.Signal("Float", start_bit=64, size=32, is_float=True, initial_value=1.5),
+        canmatrix.Signal("TooLarge", start_bit=40, size=8, is_signed=False, initial_value=256),
+        canmatrix.Signal("TooSmall", start_bit=48, size=8, is_signed=True, initial_value=-129),
+        canmatrix.Signal("NoBits", start_bit=56, size=0),
+    ]
+    db = canmatrix.CanMatrix()
+    db.add_frame(canmatrix.Frame("Frame", arbitration_id=1, size=12, signals=signals))
+
+    out = io.BytesIO()
+    canmatrix.formats.dump({"": db}, out, "arxml", arVersion=ar_version)
+    imported = canmatrix.formats.loads_flat(out.getvalue(), "arxml").frames[0]
+
+    assert {signal.name: signal.initial_value for signal in imported.signals} == {
+        "Unsigned": 5, "Signed": -128, "Zero": 0, "RawZero": -40, "NotAvailable": 255, "Float": 1.5,
+        "TooLarge": 0, "TooSmall": 0, "NoBits": 0}
+    # the order of the elements is a part of the schema
+    signal_tag, init_tag = ("SYSTEM-SIGNAL", "INIT-VALUE-REF") if ar_version[0] == "3" else ("I-SIGNAL", "INIT-VALUE")
+    elements = lxml.etree.fromstring(out.getvalue()).iter("{*}" + signal_tag)
+    children = {element[0].text: [lxml.etree.QName(child).localname for child in element] for element in elements}
+    assert children["Unsigned"][children["Unsigned"].index("LENGTH") - 1] == init_tag
+    assert [name for name in children if init_tag not in children[name]] == ["TooLarge", "TooSmall"]
 
 
 @pytest.mark.parametrize("ar_version", ["3.2.3", "4.1.0"])
