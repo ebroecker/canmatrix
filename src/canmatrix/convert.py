@@ -81,6 +81,10 @@ def convert_pdu_container_to_multiplexed(frame):  # type: (canmatrix.Frame) -> c
 def convert(infile, out_file_name, **options):  # type: (str, str, **str) -> None
     logger.info(f"Importing " + infile + " ...")
     dbs = canmatrix.formats.loadp(infile, **options)
+    if dbs is None:
+        # loadp already logged "file format is not supported for reading";
+        # abort the conversion instead of crashing on iterating None
+        return
     logger.info("Import Done")
 
     logger.info("Exporting " + out_file_name + " ...")
@@ -125,6 +129,9 @@ def convert(infile, out_file_name, **options):  # type: (str, str, **str) -> Non
                 # split only in front of an option like "frame=", not after a drive letter
                 merge_string = re.split(r":(?=\w+=)", database)
                 db_temp_list = canmatrix.formats.loadp(merge_string[0])
+                if db_temp_list is None:
+                    # loadp already logged the unsupported format; skip this merge file
+                    continue
                 for dbTemp in db_temp_list:
                     if merge_string.__len__() == 1:
                         # logger.debug("merge complete: " + merge_string[0])
@@ -181,12 +188,13 @@ def convert(infile, out_file_name, **options):  # type: (str, str, **str) -> Non
             change_tuples = options['changeFrameId'].split(',')
             for renameTuple in change_tuples:
                 old, new = renameTuple.split(':')
-                frame = db.frame_by_id(_parse_frame_id(old))
-                if frame is not None:
+                # distinct name: frame above is a definite Frame from the db.frames loops
+                frame_to_change = db.frame_by_id(_parse_frame_id(old))
+                if frame_to_change is not None:
                     new_id = _parse_frame_id(new)
-                    frame.arbitration_id.id = new_id.id
+                    frame_to_change.arbitration_id.id = new_id.id
                     if new_id.extended:
-                        frame.arbitration_id.extended = True
+                        frame_to_change.arbitration_id.extended = True
                 else:
                     logger.error("frame with id %s not found", old)
 
@@ -284,13 +292,15 @@ def convert(infile, out_file_name, **options):  # type: (str, str, **str) -> Non
                 db.remove_frame(frame)
                 db.add_frame(new_frame)
 
-        if options.get('signalNameFromAttrib') is not None:
+        signal_name_attrib = options.get('signalNameFromAttrib')
+        if signal_name_attrib is not None:
             for signal in [b for a in db for b in a.signals]:
-                signal.name = signal.attributes.get(options.get('signalNameFromAttrib'), signal.name)
+                signal.name = signal.attributes.get(signal_name_attrib, signal.name)
 
-        if options.get('frameNameFromAttrib') is not None:
+        frame_name_attrib = options.get('frameNameFromAttrib')
+        if frame_name_attrib is not None:
             for frame in db:
-                frame.name = frame.attributes.get(options.get('frameNameFromAttrib'), frame.name)
+                frame.name = frame.attributes.get(frame_name_attrib, frame.name)
 
         # Max Signal Value Calculation , if max value is 0
         if options.get('calcSignalMaximumsWhereZero') is not None and options['calcSignalMaximumsWhereZero']:

@@ -102,7 +102,7 @@ python_version = "3.9"
 ignore_missing_imports = true
 
 # #1107 is complete: every format converter was taken out of the former
-# ignore_errors override one by one (rounds #1112-#1122), and with arxml as
-# the last module the [[tool.mypy.overrides]] section is removed entirely.
-# The remaining known mypy errors are the stage-2 debt in non-format modules
-# (62 errors in 8 files), tracked separately from #1107.
+# ignore_errors override one by one (rounds #1112-#1123), the override
+# section was removed with arxml as the last module, and the stage-2 debt
+# in the non-format modules was cleaned up in round 7. The whole-package
+# CI run is a hard gate over all 47 files (see .github/workflows/ci.yml).

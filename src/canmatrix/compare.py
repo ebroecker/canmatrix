@@ -85,9 +85,11 @@ def compare_db(db1, db2, ignore=None):
         else:
             result.add_child(compare_frame(f1, f2, ignore))
     for f2 in db2.frames:
-        f1 = db1.frame_by_name(f2.name)
+        # a frame may exist only on side 2 ("added"), so this lookup is Optional;
+        # distinct name because f1 above is a definite Frame from db1.frames
+        f1_by_name = db1.frame_by_name(f2.name)
         f1id = db1.frame_by_id(f2.arbitration_id)
-        if f1id is None and f1 is None:
+        if f1id is None and f1_by_name is None:
             result.add_child(CompareResult("added", "FRAME", f2))
 
     if "ATTRIBUTE" in ignore and ignore["ATTRIBUTE"] == "*":
@@ -102,8 +104,9 @@ def compare_db(db1, db2, ignore=None):
         else:
             result.add_child(compare_ecu(ecu1, ecu2, ignore))
     for ecu2 in db2.ecus:
-        ecu1 = db1.ecu_by_name(ecu2.name)
-        if ecu1 is None:
+        # may exist only on side 2 ("added"); distinct name, ecu1 above is definite
+        ecu1_by_name = db1.ecu_by_name(ecu2.name)
+        if ecu1_by_name is None:
             result.add_child(CompareResult("added", "ecu", ecu2))
 
     if "DEFINE" in ignore and ignore["DEFINE"] == "*":
@@ -184,7 +187,7 @@ def compare_value_table(vt1, vt2):
 
 
 def compare_signal_group(sg1, sg2):
-    # type: (SignalGroup.SignalGroup, SignalGroup) -> CompareResult
+    # type: (SignalGroup, SignalGroup) -> CompareResult
     result = CompareResult("equal", "SignalGroup", sg1)
 
     if sg1.name != sg2.name:
@@ -358,8 +361,9 @@ def compare_frame(f1, f2, ignore=None):
                         "comment: " + f1.comment, "comment: " + f2.comment]))
 
     for s2 in f2.signals:
-        s1 = f1.signal_by_name(s2.name)
-        if not s1:
+        # may exist only on side 2 ("added"); distinct name, s1 above is definite
+        s1_by_name = f1.signal_by_name(s2.name)
+        if not s1_by_name:
             result.add_child(CompareResult("added", "SIGNAL", s2))
 
     if "ATTRIBUTE" in ignore and ignore["ATTRIBUTE"] == "*":
@@ -402,6 +406,19 @@ def _format_multiplexer_conditions(signal):
     return " and ".join(sorted(conditions))
 
 
+def _optional_float_equal(a, b):
+    # type: (typing.Any, typing.Any) -> bool
+    """Numeric comparison for values that may be unset (None).
+
+    Two unset values compare equal (both "not specified"); unset vs. set is
+    unequal. Set values are compared as floats to normalize int/float/Decimal
+    spellings, as the callers did before.
+    """
+    if a is None or b is None:
+        return a is None and b is None
+    return float(a) == float(b)
+
+
 def compare_signal(s1, s2, ignore=None):
     # type: (Signal, Signal, ConfigDict) -> CompareResult
     if ignore is None:
@@ -432,12 +449,12 @@ def compare_signal(s1, s2, ignore=None):
             CompareResult(
                 "changed", "offset", s1, [
                     s1.offset, s2.offset]))
-    if float(s1.min) != float(s2.min):
+    if not _optional_float_equal(s1.min, s2.min):
         result.add_child(
             CompareResult(
                 "changed", "min", s1, [
                     s1.min, s2.min]))
-    if float(s1.max) != float(s2.max):
+    if not _optional_float_equal(s1.max, s2.max):
         result.add_child(
             CompareResult(
                 "changed", "max", s1, [
@@ -530,21 +547,24 @@ def compare_signal(s1, s2, ignore=None):
     return result
 
 
-_XLSX_OBJECT_TYPES = {"FRAME": Frame, "SIGNAL": Signal, "ECU": Ecu, "ecu": Ecu,
-                      "SignalGroup": SignalGroup, "Signalgroup": SignalGroup}
+_XLSX_OBJECT_TYPES = {"FRAME": Frame, "SIGNAL": Signal, "ECU": Ecu, "ecu": Ecu, "SignalGroup": SignalGroup, "Signalgroup": SignalGroup}  # type: typing.Dict[str, typing.Type[typing.Any]]
 
 
 def _xlsx_rows(res, path=()):
     # type: (CompareResult, typing.Tuple[str, ...]) -> typing.Iterator[typing.List[typing.Any]]
-    object_type = _XLSX_OBJECT_TYPES.get(res.type)
+    res_type = res.type
+    # res.type may be None; a None key would simply not match, so guard explicitly
+    object_type = _XLSX_OBJECT_TYPES.get(res_type) if res_type is not None else None
     if res.context is not None:
         path += (res.context,)
-    elif object_type is not None and isinstance(res.ref, object_type):
-        label = res.type + " " + res.ref.name
+    elif res_type is not None and object_type is not None and isinstance(res.ref, object_type):
+        # res_type is a key of _XLSX_OBJECT_TYPES here (hence not None), and every
+        # mapped class (Frame/Signal/Ecu/SignalGroup) carries .name
+        label = res_type + " " + res.ref.name
         if not path or path[-1] != label:
             path += (label,)
-    elif res.children and res.type is not None:
-        path += (res.type,)
+    elif res.children and res_type is not None:
+        path += (res_type,)
 
     if res.type is not None and res.result not in (None, "equal") and (res.changes is not None or not res.children):
         old_value, new_value = None, None
@@ -589,8 +609,9 @@ def dump_result_xlsx(res, filename):
             cell.alignment = Alignment(wrap_text=True, vertical="top")
     for cell in worksheet[1]:
         cell.font = Font(bold=True)
-    for column, width in (("A", 55), ("B", 28), ("C", 12), ("D", 50), ("E", 50)):
-        worksheet.column_dimensions[column].width = width
+    # distinct name: column was an int from the enumerate() loop above
+    for col_letter, width in (("A", 55), ("B", 28), ("C", 12), ("D", 50), ("E", 50)):
+        worksheet.column_dimensions[col_letter].width = width
     worksheet.freeze_panes = "A2"
     worksheet.auto_filter.ref = worksheet.dimensions
     workbook.save(filename)
@@ -598,7 +619,9 @@ def dump_result_xlsx(res, filename):
 
 def dump_result(res, depth=0):
     # type: (CompareResult, int) -> None
-    if res.type is not None and res.result != "equal":
+    # result may be None on hand-built CompareResults; the concatenation below
+    # would crash on it, so only print fully-filled nodes
+    if res.type is not None and res.result is not None and res.result != "equal":
         for _ in range(0, depth):
             print(" ", end=' ')
         print(res.type + " " + res.result + " ", end=' ')

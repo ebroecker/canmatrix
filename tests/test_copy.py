@@ -192,3 +192,23 @@ def test_copy_signal_without_value_for_enum_define():
 
     assert target.signals[0].name == "Speed"
     assert target.signal_defines["send_type"].definition == 'ENUM "cyclic","on_change"'
+
+
+def test_copy_frame_unknown_id_warns_and_copies_nothing(caplog):
+    """copy_frame with an id that does not exist in the source matrix.
+
+    Before the #1107 stage-2 cleanup this crashed with AttributeError on
+    frame.name (frame_by_id returns None); now it warns and copies nothing.
+    """
+    from canmatrix.ArbitrationId import ArbitrationId
+
+    source = CanMatrix()
+    source.add_frame(Frame("Frame1", arbitration_id=1))
+    target = CanMatrix()
+
+    with caplog.at_level(logging.WARNING):
+        result = canmatrix.copy.copy_frame(ArbitrationId(99), source, target)
+
+    assert result is False
+    assert len(target.frames) == 0
+    assert "nothing copied" in caplog.text

@@ -26,7 +26,7 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 from decimal import Decimal
-from typing import Any
+from typing import Any, Callable
 
 class FloatFactory:
     """helper-class to get the float-factory
@@ -43,7 +43,7 @@ class FloatFactory:
     _float_factory = None
 
     @classmethod
-    def set_float_factory(cls, float_factory: callable):
+    def set_float_factory(cls, float_factory: Callable[[Any], Any]):
         cls._float_factory = float_factory
 
     @classmethod

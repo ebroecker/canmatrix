@@ -26,6 +26,12 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 import attr
+import typing
+from typing import Optional
+
+from canmatrix.Signal import Signal
+from canmatrix.AutosarE2EProperties import AutosarE2EProperties
+from canmatrix.AutosarSecOCProperties import AutosarSecOCProperties
 
 @attr.s(eq=False)
 class SignalGroup(object):
