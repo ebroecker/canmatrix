@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import io
 import struct
 import textwrap
 
@@ -281,3 +282,29 @@ def test_nmt_response_signals_have_different_names():
     frame = matrix.frame_by_name("NMT_Response_Frame_In")
     assert [(signal.name, signal.start_bit) for signal in frame.signals] == [
         ("NMT_Response_1", 0), ("NMT_Response_2", 32)]
+
+
+@pytest.mark.parametrize("via_dbc", [False, True])
+def test_decode_sdo_frames(via_dbc):
+    eds = create_eds((0x2000, "Value", 0x06, 16))
+    eds = eds.replace("[ManufacturerObjects]\nSupportedObjects=1\n",
+                      "[ManufacturerObjects]\nSupportedObjects=2\n2=0x2001\n")
+    members = [("Number of entries", 0x05)] + [("Entry {}".format(i), 0x06) for i in range(1, 0x82)]
+    matrix = load_eds(eds + "\n" + create_group_object(0x2001, "List", 0x8, *members))
+    if via_dbc:
+        out = io.BytesIO()
+        canmatrix.formats.dump(matrix, out, "dbc")
+        matrix = canmatrix.formats.loads_flat(out.getvalue(), import_type="dbc")
+
+    def decode(frame_name, *data):
+        decoded = matrix.frame_by_name(frame_name).decode(bytearray(data))
+        return {name: signal.raw_value for name, signal in decoded.items()}
+
+    # write 0x0201 to 0x2000, sub-index 0
+    assert decode("SDO_receive", 0x2B, 0x00, 0x20, 0x00, 0x01, 0x02, 0, 0) == {"CCS": 1, "IDX": 0x2000, "Value": 0x201}
+    # read the same object, and the response
+    assert decode("SDO_receive", 0x40, 0x00, 0x20, 0x00, 0, 0, 0, 0)["IDX"] == 0x2000
+    assert decode("SDO_transmit", 0x4B, 0x00, 0x20, 0x00, 0x01, 0x02, 0, 0) == {"SCS": 2, "IDX": 0x2000, "Value": 0x201}
+    # a sub-index above 0x7F
+    assert decode("SDO_receive", 0x2B, 0x01, 0x20, 0x80, 0x01, 0x02, 0, 0) == {
+        "CCS": 1, "IDX": 0x802001, "Entry_128": 0x201}
