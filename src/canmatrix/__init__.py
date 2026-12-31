@@ -2,7 +2,7 @@
 import logging
 
 
-__version__ = "1.4"
+__version__ = "1.4.0"
 
 # Set default logging handler to avoid "No handler found" warnings in python 2.
 logging.getLogger(__name__).addHandler(logging.NullHandler())
