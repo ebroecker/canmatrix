@@ -30,7 +30,10 @@ import attr
 
 @attr.s(eq=False)
 class AutosarE2EProperties(object):
-    profile = attr.ib(default=None)  # type: str
-    data_id_mode = attr.ib(default=None)  # type: str
-    data_ids = attr.ib(default=None) # type: list[int]
-    data_length = attr.ib(default=None)  # type: int
+    # all defaults are None (missing PROFILE-NAME/DATA-ID etc. in the arxml import),
+    # so the annotations are Optional - previously they claimed non-Optional and
+    # every call site passing a missing value was an arg-type error (#1107 round 6)
+    profile = attr.ib(default=None)  # type: typing.Optional[str]
+    data_id_mode = attr.ib(default=None)  # type: typing.Optional[str]
+    data_ids = attr.ib(default=None)  # type: typing.Optional[typing.List[int]]
+    data_length = attr.ib(default=None)  # type: typing.Optional[int]

@@ -98,11 +98,14 @@ jobs:
         mypy src/canmatrix/_canmatrix.py src/canmatrix/Signal.py src/canmatrix/Frame.py \
           src/canmatrix/Ecu.py src/canmatrix/ArbitrationId.py src/canmatrix/Define.py \
           --follow-imports=silent
-    # Informational trend only, deliberately non-blocking: currently reports
-    # 62 known errors in the non-format modules (measured 2026-12-31 on
-    # development @99732e6). Format-converter errors are suppressed via the
-    # tool.mypy.overrides entry in pyproject.toml. The step is expected to
-    # keep reporting errors until the stage-2 cleanup PRs land.
+    # Informational trend only, deliberately non-blocking: after the #1107
+    # finale (all format converters clean, tool.mypy.overrides removed) this
+    # run reports only the stage-2 debt in non-format modules (62 errors in
+    # 8 files, measured on development @104878f), which is tracked separately
+    # from #1107. GATE SWITCH DECIDED in the #1107 finale PR review (option a):
+    # this step stays informational until the stage-2 cleanup lands; then
+    # delete "continue-on-error: true" below to make it the hard whole-package
+    # gate.
     - name: mypy whole package (informational trend, non-blocking)
       run: mypy src/canmatrix --follow-imports=silent
       continue-on-error: true

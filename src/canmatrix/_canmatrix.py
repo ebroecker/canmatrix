@@ -105,7 +105,7 @@ class CanMatrix(object):
     new_symbols = attr.ib(factory=list)  # type: typing.MutableSequence[str]
     baudrate = attr.ib(default=0)  # type:int
     fd_baudrate = attr.ib(default=0)  # type:int
-    vlan = attr.ib(default=None)  # type:int
+    vlan = attr.ib(default=None)  # type: typing.Optional[int]
     load_errors = attr.ib(factory=list)  # type: typing.MutableSequence[Exception]
 
     def __iter__(self):  # type: () -> typing.Iterator[Frame]
