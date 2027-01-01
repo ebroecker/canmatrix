@@ -1,0 +1,27 @@
+# Read the Docs build configuration (config file v2).
+# Migrated from dashboard-only configuration so the build setup is versioned
+# with the repository. The RTD project must be enabled in the dashboard for
+# builds to run (project was disabled, see PR description).
+# Schema: https://docs.readthedocs.com/platform/stable/config-file/v2.html
+version: 2
+
+# Only HTML is built; no LaTeX toolchain is available for pdf/epub.
+formats:
+  - html
+
+sphinx:
+  configuration: docs/conf.py
+
+build:
+  os: ubuntu-24.04
+  tools:
+    python: "3.12"
+
+python:
+  install:
+    - requirements: docs/requirements.txt
+    # Installs canmatrix itself (core deps: attrs, click). docs/conf.py
+    # additionally puts ../src on sys.path, so autodoc documents the
+    # checked-out sources. Format libraries (lxml, openpyxl, ...) are
+    # optional: canmatrix.formats tolerates their absence on import.
+    - path: .
