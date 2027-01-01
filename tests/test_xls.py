@@ -337,3 +337,57 @@ def test_xls_export_min_max_none_and_set(tmp_path):
     # gets a range cell, and it is unchanged
     range_cells = [cell for cell in cells if ".." in str(cell)]
     assert range_cells == ["1..5"]
+
+
+@pytest.mark.parametrize("extension", ["xls", "xlsx"])
+@pytest.mark.parametrize("values_in_one_cell", [True, False])
+@pytest.mark.parametrize("attributes", [
+    {"is_signed": True},
+    {"is_signed": True, "factor": decimal.Decimal("0.5"), "offset": 3},
+    {"is_signed": False, "factor": 2, "offset": -40},
+    {"is_signed": False, "factor": -1},
+    {"is_signed": False, "min": 0, "max": 1},
+    {"is_signed": False, "factor": decimal.Decimal("0.1"), "min": 0, "max": decimal.Decimal("12.5")},
+])
+def test_excel_keeps_range_with_values(tmp_path, extension, values_in_one_cell, attributes):
+    signals = [
+        canmatrix.Signal("Values", size=8, values={0: "off", 1: "on", 2: "error"}, **attributes),
+        canmatrix.Signal("NoValues", start_bit=8, size=8, is_signed=True, min=-3, max=5),
+    ]
+    db = canmatrix.CanMatrix()
+    db.add_frame(canmatrix.Frame("Frame", arbitration_id=0x100, size=8, signals=signals))
+    path = str(tmp_path / ("out." + extension))
+    canmatrix.formats.dumpp({"": db}, path, xlsValuesInSeperateLines=values_in_one_cell)
+
+    for expected, signal in zip(signals, canmatrix.formats.loadp_flat(path).frames[0].signals):
+        if expected.name == "Values" and (extension, values_in_one_cell, expected.max) == ("xlsx", True, 1):
+            continue  # the range 0..1 is an empty cell, if the values don't need rows
+        assert (signal.min, signal.max) == (expected.min, expected.max)
+        assert signal.values == expected.values
+
+
+@pytest.mark.parametrize("extension", ["xls", "xlsx"])
+def test_excel_range_columns_only_if_needed(tmp_path, extension):
+    path = str(tmp_path / ("out." + extension))
+    for maximum, needed in ((255, False), (3, True)):
+        db = canmatrix.CanMatrix()
+        db.add_frame(canmatrix.Frame("Frame", arbitration_id=0x100, size=8, signals=[
+            canmatrix.Signal("Signal", size=8, is_signed=False, min=0, max=maximum, values={0: "off", 1: "on"})]))
+        canmatrix.formats.dumpp({"": db}, path, xlsValuesInSeperateLines=False)
+        heads = []
+        edit_excel(path, lambda row, head, value: heads.append(head) or value)
+        assert {"signal.min", "signal.max"}.issubset(heads) == needed
+
+
+@pytest.mark.parametrize("extension", ["xls", "xlsx"])
+def test_excel_range_in_the_row_before_the_values(tmp_path, extension):
+    db = canmatrix.CanMatrix()
+    db.add_frame(canmatrix.Frame("Frame", arbitration_id=0x100, size=8, signals=[
+        canmatrix.Signal("Signal", size=8, is_signed=False, values={0: "off", 1: "on", 2: "error"})]))
+    path = str(tmp_path / ("out." + extension))
+    canmatrix.formats.dumpp({"": db}, path, xlsValuesInSeperateLines=False)
+    first_row = {"Value": None if extension == "xlsx" else "", "Name / Phys. Range": "0..100"}
+    edit_excel(path, lambda row, head, value: first_row.get(head, value) if row == 1 else value)
+
+    signal = canmatrix.formats.loadp_flat(path).frames[0].signals[0]
+    assert (signal.min, signal.max, signal.values) == (0, 100, {1: "on", 2: "error"})

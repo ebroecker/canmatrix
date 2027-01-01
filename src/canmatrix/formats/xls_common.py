@@ -138,12 +138,29 @@ def set_range(signal, mini, maxi, additional_columns):
         signal.offset = mini - unsigned_range[0]
 
 
+def set_full_range(signal, additional_columns):
+    # type: (canmatrix.Signal, typing.Iterable[str]) -> None
+    """Set min and max of a signal without a range in the sheet, after its size, sign, factor and offset are known.
+
+    Attributes with an additional column, such as signal.min, are not changed."""
+    if "signal.min" not in additional_columns:
+        signal.min = signal.calc_min()
+    if "signal.max" not in additional_columns:
+        signal.max = signal.calc_max()
+
+
 def add_missing_columns(db, frame_columns, signal_columns, values_in_rows):
     # type: (canmatrix.CanMatrix, typing.List[str], typing.List[str], bool) -> None
     """Add the columns that load() needs to get the same signals and frames again.
 
     Without them, load() takes the offset and the sign from the range and a frame has 8 bytes or more.
-    If values_in_rows is True, signals with a value table are written without their range."""
+    If values_in_rows is True, signals with a value table are written without their range, load() uses the full one."""
+    def is_range_known(signal):
+        # type: (canmatrix.Signal) -> bool
+        if not (values_in_rows and signal.values) or signal.min is None or signal.max is None:
+            return True
+        return (signal.min, signal.max) == (signal.calc_min(), signal.calc_max())
+
     def is_scaling_known(signal):
         # type: (canmatrix.Signal) -> bool
         loaded = Signal(size=signal.size, factor=signal.factor, offset=0, is_signed=False)
@@ -164,6 +181,8 @@ def add_missing_columns(db, frame_columns, signal_columns, values_in_rows):
     signals = [signal for frame in db.frames for signal in frame.signals]
     if not all(is_scaling_known(signal) for signal in signals):
         signal_columns += [column for column in ("is_signed", "offset") if column not in signal_columns]
+    if not all(is_range_known(signal) for signal in signals):
+        signal_columns += [column for column in ("min", "max") if column not in signal_columns]
     if "is_float" not in signal_columns and any(signal.is_float for signal in signals):
         signal_columns.append("is_float")
     if "size" not in frame_columns and not all(is_size_known(frame) for frame in db.frames):
