@@ -115,3 +115,11 @@ repository root) and are run from the repository root unless noted otherwise.
 | `createJ1939Dbc.py` | Build a small demo J1939 matrix in code and export it as `example_j1939.dbc`. | `python3 examples/createJ1939Dbc.py` |
 | `fr_dump.py` | Dump FlexRay frames (slot, cycles, PDUs, signal groups) from an ARXML file; needs a FlexRay ARXML (none ships in `tests/files/`). | `python3 examples/fr_dump.py <flexray.arxml>` |
 | `dissect_cannelloni.lua` | Wireshark dissector (Lua plugin, not Python) for CAN frames tunneled with [cannelloni](https://github.com/mguentner/cannelloni). | install into Wireshark's plugin directory |
+
+`cmTemplate.xlsx` is a fill-in starting point for XLSX imports: its first
+sheet carries the column structure the importer expects (row 1 heads:
+`Byteorder`/`Signal Not Available` … `Value`, ECU names in between) plus
+example rows matching `tests/files/dbc/test.dbc`. Copy it, replace the
+example rows with your own frames/signals/ECUs and load it with
+`canmatrix.formats.loadp_flat("cmTemplate.xlsx")`. The importer reads the
+first sheet only — sheet names do not matter.
