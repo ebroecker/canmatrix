@@ -214,20 +214,31 @@ def test_decode_pdu_container():
     assert decoded["pdus"][1]["pdu2"]["s21"].raw_value == 25
     assert decoded["pdus"][1]["pdu2"]["s22"].raw_value == 30
 
-@pytest.mark.skip(reason="not sure if this test is still correct, maybe it is ok, that there is no exception thrown")
 def test_pdu_container_decoding_without_header():
-    frame = Frame(
-        name="frame",
-        size=8,
-    )
-    pdu = Pdu(
-        name="pdu",
-        size=8,
-    )
-    frame.add_pdu(pdu)
-    data = bytearray([0] * frame.size)
+    """A container without header signals is a valid static container (ARXML NO-HEADER):
+    each sub-PDU has a fixed offset. Decoding must not raise."""
+    frame = Frame(name="container", size=4)
+    for offset in (0, 2):
+        pdu = Pdu(name="pdu{}".format(offset), size=2, offset_bytes=offset)
+        pdu.add_signal(Signal("s{}".format(offset), start_bit=0, size=16, is_signed=False))
+        frame.add_pdu(pdu)
+
+    decoded = frame.decode(bytearray([1, 0, 2, 0]))
+    values = {sname: sig.raw_value
+              for pdu_dict in decoded["pdus"]
+              for signals in pdu_dict.values()
+              for sname, sig in signals.items()}
+    assert values == {"s0": 1, "s2": 2}
+
+
+def test_pdu_container_decoding_with_incomplete_header():
+    """Only one of Header_ID/Header_DLC is an incorrect header definition and must raise."""
+    frame = Frame(name="broken", arbitration_id=ArbitrationId(1), size=8)
+    frame.add_signal(Signal("Header_ID", start_bit=0, size=24, is_signed=False))
+    frame.add_pdu(Pdu(name="pdu", id=5, size=2))
+
     with pytest.raises(canmatrix.exceptions.DecodingContainerPdu):
-        frame.decode(data)
+        frame.decode(bytearray([0] * frame.size))
 
 
 def test_decoding_between_multiplexed_and_container_pdu():
