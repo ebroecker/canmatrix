@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 import copy
 import os
+import re
 import pytest
 import canmatrix.formats
 import canmatrix.formats.arxml
@@ -480,6 +481,28 @@ def test_arxml_3_roundtrip_keeps_type():
     assert [(sig.name, sig.size, sig.is_signed, sig.is_float) for sig in loaded.signals] == types
     data = frame.encode({"Signed": -5, "Unsigned": 4095, "Signed2": -1, "Single": -1.5, "Double": 2.25})
     assert [value.raw_value for value in loaded.decode(data).values()] == [-5, 4095, -1, -1.5, 2.25]
+
+
+def test_arxml_limits_with_negative_factor():
+    import io
+
+    db = canmatrix.CanMatrix()
+    frame = canmatrix.Frame("Steering", arbitration_id=canmatrix.ArbitrationId(0x100), size=8)
+    frame.add_signal(canmatrix.Signal("Angle", size=12, factor="-0.5", offset=10, min=-90, max=60, initial_value=30))
+    db.add_frame(frame)
+    out = io.BytesIO()
+    canmatrix.formats.dump({"": db}, out, "arxml", arVersion="4.1.0")
+    xml = out.getvalue().decode("utf-8")
+    limits = re.findall("<LOWER-LIMIT>(.*)</LOWER-LIMIT>\\s*<UPPER-LIMIT>(.*)</UPPER-LIMIT>", xml)
+    assert limits == [("-100", "200"), ("-100", "200")]  # the COMPU-SCALE and the DATA-CONSTR
+
+    # version 1.4.0 exported the raw limits in the wrong order
+    old_xml = re.sub("LIMIT>(-100|200)<", lambda match: "LIMIT>%s<" % {"-100": "200", "200": "-100"}[match.group(1)], xml)
+    assert "<LOWER-LIMIT>200</LOWER-LIMIT>" in old_xml
+    for text in (xml, old_xml):
+        signal = canmatrix.formats.loads_flat(text.encode("utf-8"), "arxml").frames[0].signals[0]
+        assert (signal.min, signal.max) == (-90, 60)
+        assert signal.phys2raw() == -40  # the start value
 
 
 @pytest.mark.parametrize("ar_version", ["4.1.0", "3.2.3"])
