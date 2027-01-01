@@ -5,10 +5,9 @@
 # Schema: https://docs.readthedocs.com/platform/stable/config-file/v2.html
 version: 2
 
-# Only HTML is built; no LaTeX toolchain is available for pdf/epub.
-formats:
-  - html
-
+# HTML is always built implicitly; the optional "formats" key only accepts
+# additional formats (htmlzip/pdf/epub) and rejects "html" -- verified against
+# readthedocs/builds constants + config validation (BuildConfigV2.valid_formats).
 sphinx:
   configuration: docs/conf.py
 
