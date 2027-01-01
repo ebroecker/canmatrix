@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
+import csv
 import io
+
+import pytest
 
 import canmatrix
 import canmatrix.formats
@@ -79,3 +82,19 @@ def test_csv_row_to_csv_with_int_cells():
     sparse.write(0, "a")
     sparse.write(2, "b")
     assert sparse.to_csv() == "a,,b"
+
+
+@pytest.mark.parametrize("extension", ["csv", "xls", "xlsx"])
+def test_table_sorts_signals_by_start_bit(tmp_path, extension):
+    start_bits = {"A": 104, "B": 16, "C": 0, "D": 504, "E": 24}
+    db = canmatrix.CanMatrix()
+    db.add_frame(canmatrix.Frame("Frame", arbitration_id=0x100, size=64, is_fd=True, signals=[
+        canmatrix.Signal(name, start_bit=start_bit, size=8) for name, start_bit in start_bits.items()]))
+    path = str(tmp_path / ("out." + extension))
+    canmatrix.formats.dumpp({"": db}, path)
+    if extension == "csv":
+        with open(path, newline="", encoding="utf-8") as file:
+            names = [row["Signal Name"] for row in csv.DictReader(file)]
+    else:
+        names = [signal.name for signal in canmatrix.formats.loadp_flat(path).frames[0].signals]
+    assert names == ["C", "B", "E", "A", "D"]
