@@ -239,6 +239,27 @@ def test_arxml_roundtrip_keeps_data_constr():
     assert signal.max == 250
 
 
+def test_arxml_export_keeps_float_limits():
+    """The loader cannot derive the limits of a float signal from its raw range,
+    so the export must write them, or they come back as the int32 range."""
+    import io
+
+    db = canmatrix.CanMatrix()
+    frame = canmatrix.Frame("EngineData", arbitration_id=canmatrix.ArbitrationId(0x100), size=8)
+    frame.add_signal(canmatrix.Signal("Temperature", start_bit=0, size=32, is_signed=True,
+                                      is_float=True, min=-40, max=150))
+    db.add_frame(frame)
+
+    out = io.BytesIO()
+    canmatrix.formats.dump({"": db}, out, "arxml", arVersion="4.1.0")
+
+    back = canmatrix.formats.loads_flat(out.getvalue(), "arxml")
+    signal = back.frames[0].signals[0]
+    assert signal.is_float
+    assert signal.min == -40
+    assert signal.max == 150
+
+
 def test_arxml_export_keeps_signedness():
     import io
 
