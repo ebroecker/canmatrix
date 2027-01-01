@@ -99,3 +99,19 @@ real gcc is available — strict compilation
 (encode/decode roundtrip against core, multiplexing, CAN FD, scheduler time
 warp, callbacks, integer mode). The CI job `ccl-generator` runs them on
 ubuntu-latest; the main test job runs the Python-side tests everywhere.
+
+## Further examples
+
+All scripts below assume canmatrix is installed (`pip install -e .` from the
+repository root) and are run from the repository root unless noted otherwise.
+
+| Script | What it does | Invocation |
+|---|---|---|
+| `decodeFrame.py` | Decode one frame payload against a matrix; prints raw and physical value per signal. | `python3 examples/decodeFrame.py tests/files/dbc/test_frame_decoding.dbc 1#8d00100100820100` |
+| `encodeFrame.py` | Interactively encode frames: prompts for each signal value and prints the result as `<ID>#<hexdata>`. | `python3 examples/encodeFrame.py tests/files/dbc/test.dbc` |
+| `exampleJoin.py` | Join two J1939 matrices (PGN-based, extended IDs only) by merging signals with equal start bits; writes `target.dbc` and `target.xlsx`. | `python3 examples/exampleJoin.py` |
+| `exampleMerge.py` | Copy single frames and a whole ECU (with its frames) from two matrices into a new target matrix; writes `target.dbc`. | `python3 examples/exampleMerge.py` |
+| `createCMacros.py` | Generate C store/decode macros for the signals of a matrix. | `python3 examples/createCMacros.py tests/files/dbc/test.dbc out.c` |
+| `createJ1939Dbc.py` | Build a small demo J1939 matrix in code and export it as `example_j1939.dbc`. | `python3 examples/createJ1939Dbc.py` |
+| `fr_dump.py` | Dump FlexRay frames (slot, cycles, PDUs, signal groups) from an ARXML file; needs a FlexRay ARXML (none ships in `tests/files/`). | `python3 examples/fr_dump.py <flexray.arxml>` |
+| `dissect_cannelloni.lua` | Wireshark dissector (Lua plugin, not Python) for CAN frames tunneled with [cannelloni](https://github.com/mguentner/cannelloni). | install into Wireshark's plugin directory |

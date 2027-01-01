@@ -2,23 +2,23 @@
 
 import canmatrix.formats
 import sys
-import optparse
+import argparse
 
 # command line options...
 usage = """
-%prog [options]  matrix
+%(prog)s [options]  matrix
 
 matrixX can be any of *.dbc|*.dbf|*.kcd|*.arxml
 """
 
-parser = optparse.OptionParser(usage=usage)
-parser.add_option(
+parser = argparse.ArgumentParser(usage=usage)
+parser.add_argument(
     "-f", "--frames",
     dest="frames",
     help="encode list of frames",
     default="*")
 
-(cmdlineOptions, args) = parser.parse_args()
+(cmdlineOptions, args) = parser.parse_known_args()
 
 if len(args) < 1:
     parser.print_help()

@@ -21,7 +21,7 @@
 
 
 import sys
-sys.path.append('..')
+
 import canmatrix.formats
 
 
@@ -60,7 +60,7 @@ def createDecodeMacro(
         signal, prefix="", macrosource="source", source="source"):
     startBit = signal.get_startbit(bit_numbering=1, start_little=1)
     byteOrder = signal.is_little_endian
-    length = signal.signalsize
+    length = signal.size
 
     mask = ((0xffffffffffffffff) >> (64 - length))
 
@@ -113,24 +113,24 @@ def createStoreMacrosForFrame(Frame, prefix="", framename="frame"):
 
 
 def main():
-    from optparse import OptionParser
+    import argparse
 
     usage = """
-    %prog [options] canDatabaseFile targetFile.c
+    %(prog)s [options] canDatabaseFile targetFile.c
 
     import-file: *.dbc|*.dbf|*.kcd|*.arxml|*.xls(x)|*.sym
 
     """
 
-    parser = OptionParser(usage=usage)
-    parser.add_option("", "--frame",
+    parser = argparse.ArgumentParser(usage=usage)
+    parser.add_argument("--frame",
                       dest="exportframe", default=None,
                       help="create macros for Frame(s); Comma seperated list of Names ")
-    parser.add_option("", "--ecu",
+    parser.add_argument("--ecu",
                       dest="exportecu", default=None,
                       help="create macros for Ecu(s) Comma seperated ")
 
-    (cmdlineOptions, args) = parser.parse_args()
+    (cmdlineOptions, args) = parser.parse_known_args()
     if len(args) < 2:
         parser.print_help()
         sys.exit(1)
@@ -152,7 +152,8 @@ def main():
     if cmdlineOptions.exportframe is not None:
         for frameId in cmdlineOptions.exportframe.split(','):
             try:
-                frame = db.frame_by_id(canmatrix.ArbitrationId(frameId))
+                # numeric id (decimal or 0x...), otherwise fall back to name
+                frame = db.frame_by_id(canmatrix.ArbitrationId(int(frameId, 0)))
             except ValueError:
                 frame = db.frame_by_name(frameId)
             if frame is not None:
@@ -169,7 +170,7 @@ def main():
                     sourceCode += createStoreMacrosForFrame(
                         frame, "_" + frame.name + "_")
                 for signal in frame.signals:
-                    if ecu in signal.receiver:
+                    if ecu in signal.receivers:
                         sourceCode += createDecodeMacro(signal,
                                                         "_" + frame.name + "_")
 
