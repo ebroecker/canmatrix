@@ -380,7 +380,13 @@ def _declared_limits(signal):
     A signal whose limits cover the whole raw range needs no DATA-CONSTR: the limits in
     its compu method already describe it, and the loader derives the same values.
     """
-    if signal.min is None or signal.max is None or signal.is_float:
+    if signal.min is None or signal.max is None:
+        return None
+    if signal.is_float:
+        # without a DATA-CONSTR the loader falls back to calc_min() and calc_max(), which
+        # treat the raw value as an integer, so any other limits of a float signal are declared
+        if signal.min != signal.calc_min() or signal.max != signal.calc_max():
+            return signal.min, signal.max
         return None
     if signal.min > signal.calc_min() or signal.max < signal.calc_max():
         return signal.min, signal.max

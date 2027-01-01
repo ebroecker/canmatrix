@@ -23,6 +23,7 @@
 - fibex export of a frame marked as SecOC message (`SC_Message=yes`) no longer crashes with `TypeError` when the `SCP_AuthInfoTxLength`/`SCP_FreshnessValueTxLength` define or its default is missing: it logs a warning naming the frame and the define and skips the affected attribute/byte-length adjustment instead (#1107).
 - fibex multiplex export: the DYNAMIC-PART/STATIC-PART short names now follow the file convention (the element ID) instead of naming an arbitrary signal via a stale loop variable, and frames with an invalid multiplexer configuration are skipped with a `logging.warning` instead of exporting a partial multiplexer (#1107).
 - Encoding and decoding of 16 bit float signals (IEEE 754 half precision) no longer crashes with `KeyError: 16`.
+- ARXML export writes a `DATA-CONSTR` for a float signal whose limits differ from the ones the loader falls back to, so a round trip no longer turns its min/max (e.g. `-40`/`150`) into the int32 range.
 
 ## 1.4.0
 
