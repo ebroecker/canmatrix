@@ -113,8 +113,12 @@ repository root) and are run from the repository root unless noted otherwise.
 | `exampleMerge.py` | Copy single frames and a whole ECU (with its frames) from two matrices into a new target matrix; writes `target.dbc`. | `python3 examples/exampleMerge.py` |
 | `createCMacros.py` | Generate C store/decode macros for the signals of a matrix. | `python3 examples/createCMacros.py tests/files/dbc/test.dbc out.c` |
 | `createJ1939Dbc.py` | Build a small demo J1939 matrix in code and export it as `example_j1939.dbc`. | `python3 examples/createJ1939Dbc.py` |
-| `fr_dump.py` | Dump FlexRay frames (slot, cycles, PDUs, signal groups) from an ARXML file; needs a FlexRay ARXML (none ships in `tests/files/`). | `python3 examples/fr_dump.py <flexray.arxml>` |
+| `fr_dump.py` | Dump FlexRay frames (slot, cycles, PDUs, signal groups) from an ARXML file. | `python3 examples/fr_dump.py <flexray.arxml>` |
 | `dissect_cannelloni.lua` | Wireshark dissector (Lua plugin, not Python) for CAN frames tunneled with [cannelloni](https://github.com/mguentner/cannelloni). | install into Wireshark's plugin directory |
+
+`fr_dump.py` requires a FlexRay ARXML as input; no FlexRay sample file
+ships in `tests/files/`, so the script could not be verified against a
+repository file.
 
 `cmTemplate.xlsx` is a fill-in starting point for XLSX imports: its first
 sheet carries the column structure the importer expects (row 1 heads:
