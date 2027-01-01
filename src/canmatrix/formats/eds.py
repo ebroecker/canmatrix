@@ -129,11 +129,12 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
     sdo_down.is_complex_multiplexed = True
     sig_cmd.multiplex = "Multiplexor"
     sdo_down.add_signal(sig_cmd)
-    index = Signal(name="IDX", size=24, start_bit=8, receivers=[node_name])
+    index = Signal(name="IDX", size=24, start_bit=8, receivers=[node_name], is_signed=False)
     index.multiplex = "Multiplexor"
     index.is_multiplexer = True
     index.mux_val = 1
-    index.mux_val_grp.append([ 2, 2])
+    # 1 writes an object (download request), 2 reads it (upload request)
+    index.mux_val_grp.append([ 1, 2])
     index.muxer_for_signal = "CCS"
     sdo_down.add_signal(index)
     db.add_frame(sdo_down)
@@ -145,7 +146,7 @@ def load(f, **options):  # type: (typing.IO, **typing.Any) -> CanMatrix
     sig_cmd.multiplex = "Multiplexor"
     sdo_up.add_signal(sig_cmd)
 
-    index = Signal(name="IDX", size=24, start_bit=8, receivers=[plc_name])
+    index = Signal(name="IDX", size=24, start_bit=8, receivers=[plc_name], is_signed=False)
     index.multiplex = "Multiplexor"
     index.is_multiplexer = True
     index.mux_val = 2
