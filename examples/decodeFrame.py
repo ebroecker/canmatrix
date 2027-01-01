@@ -39,6 +39,11 @@ frame = db.frame_by_id(arbitration_id)
 can_data = bytearray.fromhex(hexdata)
 
 # decode frame
+# note: Frame.decode() is multiplexing-aware and returns only the signals
+# active for the received multiplexer value. To decode with ID resolution,
+# J1939 handling and a warning + {} for unknown IDs instead, use
+# CanMatrix.decode(arbitration_id, data):
+#     decoded = db.decode(arbitration_id, can_data)
 decoded = frame.decode(can_data)
 
 #print decoded signals
