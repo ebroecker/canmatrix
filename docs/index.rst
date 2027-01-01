@@ -17,6 +17,7 @@ Welcome to canmatrix's documentation!
    cli
    formats
    api
+   usecases
 
 
 Indices and tables
