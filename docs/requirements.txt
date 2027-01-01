@@ -1,0 +1,4 @@
+# Sphinx toolchain for the Read the Docs build (referenced by .readthedocs.yaml).
+# Verified locally with Sphinx 9.2.0 / sphinx_rtd_theme 3.1.1.
+sphinx>=7,<10
+sphinx_rtd_theme>=2,<4
