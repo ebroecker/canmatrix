@@ -172,7 +172,7 @@ def dump(db, file_object, delimiter=',', **options):
         # sort signals:
         signal_hash = {}
         for sig in frame.signals:
-            signal_hash["%02d" % int(sig.get_startbit()) + sig.name] = sig
+            signal_hash["%03d" % int(sig.get_startbit()) + sig.name] = sig
 
         additional_frame_info = [
             frame.attribute(frameInfo, default="")

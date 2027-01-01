@@ -204,7 +204,7 @@ def dump(db, file, **options):
         frame_style = sty_first_frame
 
         # sort signals:
-        sig_hash = {"{:02d}{}".format(sig.get_startbit(), sig.name): sig for sig in frame.signals}
+        sig_hash = {"{:03d}{}".format(sig.get_startbit(), sig.name): sig for sig in frame.signals}
 
         # set style for first line with border
         sig_style = sty_first_frame
