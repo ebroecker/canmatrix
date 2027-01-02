@@ -38,6 +38,19 @@ def test_enum_defines_from_decimal():
     db.enum_attribs_to_values()
  
 
+def test_enum_attributes_of_free_signals():
+    db = CanMatrix()
+    db.add_signal_defines("test_enum", 'ENUM  "one","two","three"')
+    signal = Signal("signal", size=8)
+    signal.add_attribute("test_enum", "two")
+    db.add_signal(signal)
+
+    db.enum_attribs_to_keys()
+    assert signal.attributes["test_enum"] == "1"
+    db.enum_attribs_to_values()
+    assert signal.attributes["test_enum"] == "two"
+
+
 def test_arbitration_id_is_instance():
     frame1 = Frame(name = "Frame1")
     frame2 = Frame(name = "Frame1")

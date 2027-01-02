@@ -249,6 +249,23 @@ def test_copy_signals(tmpdir, run):
         assert b"someTestSignal" in content
         assert b"VECTOR__INDEPENDENT_SIG_MSG" in content
 
+@pytest.mark.parametrize("extension", ["dbc", "dbf"])
+def test_copy_signals_with_enum_attribute(tmpdir, run, extension):
+    matrix = canmatrix.CanMatrix()
+    matrix.add_signal_defines("GenSigSendType", 'ENUM "Cyclic","On Change","None"')
+    frame = Frame("testFrame", arbitration_id=arbitration_id_converter(0x123), size=8)
+    signal = Signal("someTestSignal", size=8)
+    signal.add_attribute("GenSigSendType", "On Change")
+    frame.add_signal(signal)
+    matrix.add_frame(frame)
+    canmatrix.formats.dumpp({"": matrix}, "tmp." + extension)
+
+    result = run("--signals", "someTestSignal", "tmp." + extension, "tmp2." + extension)
+    assert result.ret == 0
+    # free signals are loaded in a frame of their own
+    frame = canmatrix.formats.loadp_flat("tmp2." + extension).frames[0]
+    assert frame.signal_by_name("someTestSignal").attributes["GenSigSendType"] == "On Change"
+
 def create_dbc(additionalReceiver = []):
     tmp_dir = tempfile.mkdtemp()
     outFile = tmp_dir + "/output_cli_convert_tmpb.dbc"
