@@ -1321,8 +1321,10 @@ def dump(dbs, f, **options):
                 compu_scales = create_sub_element(compu_int_to_phys, 'COMPU-SCALES')
                 compu_scale = create_sub_element(compu_scales, 'COMPU-SCALE')
                 create_sub_element(compu_scale, 'SHORT-LABEL', 'Linear_scale')
-                create_sub_element(compu_scale, 'LOWER-LIMIT', str(signal.phys2raw(signal.min)))
-                create_sub_element(compu_scale, 'UPPER-LIMIT', str(signal.phys2raw(signal.max)))
+                # a negative factor maps the minimum to the highest raw value
+                lower, upper = sorted(signal.phys2raw(limit) for limit in (signal.min, signal.max))
+                create_sub_element(compu_scale, 'LOWER-LIMIT', str(lower))
+                create_sub_element(compu_scale, 'UPPER-LIMIT', str(upper))
                 compu_rationsl_coeff = create_sub_element(compu_scale, 'COMPU-RATIONAL-COEFFS')
                 compu_numerator = create_sub_element(compu_rationsl_coeff, 'COMPU-NUMERATOR')
                 create_sub_element(compu_numerator, 'V', _format_scaling(signal.offset))
@@ -1386,8 +1388,9 @@ def dump(dbs, f, **options):
                     create_sub_element(data_constr, 'SHORT-NAME', signal.name)
                     rule = create_sub_element(data_constr, 'DATA-CONSTR-RULE')
                     constrs = create_sub_element(rule, 'INTERNAL-CONSTRS')
-                    create_sub_element(constrs, 'LOWER-LIMIT', str(signal.phys2raw(limits[0])))
-                    create_sub_element(constrs, 'UPPER-LIMIT', str(signal.phys2raw(limits[1])))
+                    lower, upper = sorted(signal.phys2raw(limit) for limit in limits)
+                    create_sub_element(constrs, 'LOWER-LIMIT', str(lower))
+                    create_sub_element(constrs, 'UPPER-LIMIT', str(upper))
 
     tx_ipdu_groups = {}  # type: typing.Dict[str, typing.List[Frame]]
     rx_ipdu_groups = {}  # type: typing.Dict[str, typing.List[Frame]]
@@ -1952,6 +1955,8 @@ def get_signals(signal_array, frame, ea, multiplex_id, float_factory, bit_offset
         if signal_max is not None:
             signal_max *= factor
             signal_max += offset
+        if signal_min is not None and signal_max is not None and signal_min > signal_max:  # negative factor
+            signal_min, signal_max = signal_max, signal_min
 
         if base_type is None:
             base_type = ea.follow_ref(datdefprops, "BASE-TYPE-REF")
