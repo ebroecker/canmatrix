@@ -832,6 +832,10 @@ class CanMatrix(object):
             else:
                 return {}
 
+    def _all_signals(self):  # type: () -> typing.List[Signal]
+        """Signals of all frames and the free signals."""
+        return [signal for frame in self.frames for signal in frame.signals] + list(self.signals)
+
     def enum_attribs_to_values(self):  # type: () -> None
         for define in self.ecu_defines:
             if self.ecu_defines[define].type == "ENUM":
@@ -847,10 +851,9 @@ class CanMatrix(object):
 
         for define in self.signal_defines:
             if self.signal_defines[define].type == "ENUM":
-                for frame in self.frames:
-                    for signal in frame.signals:
-                        if define in signal.attributes:
-                            signal.attributes[define] = self.signal_defines[define].values[int(float(signal.attributes[define]))]
+                for signal in self._all_signals():
+                    if define in signal.attributes:
+                        signal.attributes[define] = self.signal_defines[define].values[int(float(signal.attributes[define]))]
 
     def enum_attribs_to_keys(self):  # type: () -> None
         for define in self.ecu_defines:
@@ -869,8 +872,7 @@ class CanMatrix(object):
                             frame.attributes[define] = str(frame.attributes[define])
         for define in self.signal_defines:
             if self.signal_defines[define].type == "ENUM":
-                for frame in self.frames:
-                    for signal in frame.signals:
-                        if define in signal.attributes:
-                            signal.attributes[define] = self.signal_defines[define].values.index(signal.attributes[define])
-                            signal.attributes[define] = str(signal.attributes[define])
+                for signal in self._all_signals():
+                    if define in signal.attributes:
+                        signal.attributes[define] = self.signal_defines[define].values.index(signal.attributes[define])
+                        signal.attributes[define] = str(signal.attributes[define])
